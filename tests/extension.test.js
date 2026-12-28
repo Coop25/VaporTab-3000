@@ -397,6 +397,19 @@ test('a duplicate opened after asking is not closed', options, async () => {
   await run(async () => chrome.tabs.update((await chrome.tabs.getCurrent()).id, { pinned: false }));
 });
 
+test('tabs that refuse to close are not counted as closed', options, async () => {
+  await createTab('/stuck');
+  await createTab('/stuck');
+  const page = await app.openPage();
+  await waitFor(() => page.evaluate(() => state.tabs.filter((tab) => tab.url.endsWith('/stuck')).length === 2), 'tabs not listed');
+  assert.match(await page.evaluate(async () => {
+    closeBrowserTab = async () => {};
+    await closeDuplicateTabs();
+    await closeDuplicateTabs();
+    return tabsHelperText.textContent;
+  }), /^Closed 0 duplicate tabs\. \d+ could not be closed\.$/);
+});
+
 test('settings can be exported, imported, and are validated', options, async () => {
   const page = await app.openPage();
   const backup = await page.evaluate(() => {

@@ -294,7 +294,11 @@ async function closeDuplicateTabs() {
     .filter((tab) => offered.get(tab.id) === tab.url);
   await Promise.all(duplicates.map((tab) => closeBrowserTab(tab.id)));
   await loadTabs();
-  tabsHelperText.textContent = `Closed ${duplicates.length} duplicate tab${duplicates.length === 1 ? '' : 's'}.`;
+  const openIds = new Set((await fetchBrowserTabs()).map((tab) => tab.id));
+  const closed = duplicates.filter((tab) => !openIds.has(tab.id)).length;
+  const failed = duplicates.length - closed;
+  tabsHelperText.textContent = `Closed ${closed} duplicate tab${closed === 1 ? '' : 's'}.` +
+    (failed ? ` ${failed} could not be closed.` : '');
 }
 
 function filteredTabs() {
