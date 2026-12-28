@@ -1,0 +1,63 @@
+name: Build and test
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.browser }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox]
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+
+      - name: Build browser packages
+        shell: powershell
+        run: ./package-extensions.ps1
+
+      - name: Install test tools
+        working-directory: tests
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm ci
+
+      - name: Install browser
+        working-directory: tests
+        run: npx puppeteer browsers install ${{ matrix.browser }}
+
+      - name: Lint Firefox package
+        if: matrix.browser == 'firefox'
+        working-directory: tests
+        run: npm run lint:firefox
+
+      - name: Test
+        working-directory: tests
+        run: npm run test:${{ matrix.browser }}
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: vaportab-3000-${{ matrix.browser }}
+          path: web-ext-artifacts/*-${{ matrix.browser }}.zip
+          if-no-files-found: error

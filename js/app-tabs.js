@@ -5,7 +5,8 @@ function normalizeTabEntry(tab) {
   const windowId = Number(tab?.windowId) || 0;
   const id = Number(tab?.id) || 0;
   const activityKey = `${windowId}:${id}`;
-  const lastActiveAt = Number(state.tabActivity[activityKey] || 0);
+  // The browser's own record also covers time when no VaporTab page was open.
+  const lastActiveAt = Number(tab?.lastAccessed || state.tabActivity[activityKey] || 0);
   return {
     id,
     windowId,
@@ -17,6 +18,8 @@ function normalizeTabEntry(tab) {
     pinned: Boolean(tab?.pinned),
     title,
     url,
+    incognito: Boolean(tab?.incognito),
+    container: String(tab?.cookieStoreId || ''),
     favIconUrl: String(tab?.favIconUrl || ''),
     host: shortHost(url || 'chrome://newtab'),
     lastActiveAt
@@ -139,7 +142,8 @@ async function moveBrowserTab(tabId, index, windowId) {
           if (chrome.runtime && chrome.runtime.lastError) {
             reject(new Error(chrome.runtime.lastError.message));
           } else {
-            resolve(tab || null);
+            // Firefox returns a list even when a single tab was moved.
+            resolve((Array.isArray(tab) ? tab[0] : tab) || null);
           }
         });
       });
@@ -147,7 +151,8 @@ async function moveBrowserTab(tabId, index, windowId) {
 
     if (typeof browser !== 'undefined') {
       logStackTabDebug('move-request', { tabId, moveOptions: Number.isInteger(windowId) ? { windowId, index } : { index } });
-      return await tabsApi.move(tabId, { windowId, index });
+      const moved = await tabsApi.move(tabId, Number.isInteger(windowId) ? { windowId, index } : { index });
+      return (Array.isArray(moved) ? moved[0] : moved) || null;
     }
   } catch (error) {
     logStackTabDebug('move-error', {
@@ -174,7 +179,7 @@ async function moveExistingTabToCurrentWindow(matchTab, options = {}) {
   const sourceWindowId = Number(matchTab?.windowId) || 0;
   const closeCurrent = options.closeCurrent === true;
   const activateMoved = options.activateMoved !== false;
-  const targetIndex = Number.isInteger(options.targetIndex) ? options.targetIndex : currentIndex + 1;
+  let targetIndex = Number.isInteger(options.targetIndex) ? options.targetIndex : currentIndex + 1;
 
   if (currentId && currentId === matchTab.id) {
     if (closeCurrent) {
@@ -192,8 +197,16 @@ async function moveExistingTabToCurrentWindow(matchTab, options = {}) {
     if (sourceTabCount > 1 && sourceTab?.active) {
       const nextSourceTab = sourceList.find((tab) => Number(tab?.id) !== matchTab.id) || null;
       if (nextSourceTab) {
-        await focusBrowserTab(Number(nextSourceTab.id) || 0, sourceWindowId);
+        // No window id: pick its next tab without pulling that window forward.
+        await focusBrowserTab(Number(nextSourceTab.id) || 0);
       }
+    }
+  } else if (sourceWindowId && sourceWindowId === currentWindowId) {
+    const windowTabs = await queryTabs({ windowId: sourceWindowId }).catch(() => []);
+    const sourceTab = (Array.isArray(windowTabs) ? windowTabs : []).find((tab) => Number(tab?.id) === matchTab.id);
+    if (Number.isInteger(sourceTab?.index) && sourceTab.index < targetIndex) {
+      // Taking a tab out from the left shifts everything after it by one.
+      targetIndex -= 1;
     }
   }
 
@@ -201,7 +214,7 @@ async function moveExistingTabToCurrentWindow(matchTab, options = {}) {
   const resolvedTab = movedTab || matchTab;
 
   if (activateMoved) {
-    await focusBrowserTab(resolvedTab.id, currentWindowId || Number(resolvedTab.windowId) || 0);
+    await focusBrowserTab(resolvedTab.id, Number(resolvedTab.windowId) || currentWindowId);
   }
 
   if (closeCurrent && currentId) {
@@ -220,6 +233,82 @@ async function activateExistingTabAndCloseCurrent(matchTab) {
   return Boolean(result);
 }
 
+// Tabs that can be closed because another tab shows the same address. Pinned,
+// playing, and on-screen tabs always stay, and so does one copy of each page.
+function findDuplicateTabs(tabs, ownTabId = 0) {
+  const groups = new Map();
+  for (const tab of tabs) {
+    if (!tab.id || !tab.url || tab.url === 'about:blank') {
+      continue;
+    }
+    const key = `${tab.incognito}|${tab.container}|${tab.url}`;
+    groups.set(key, [...(groups.get(key) || []), tab]);
+  }
+
+  const mustStay = (tab) => tab.id === ownTabId || tab.active || tab.pinned || tab.audible;
+  const duplicates = [];
+  for (const group of groups.values()) {
+    const closable = group
+      .filter((tab) => !mustStay(tab))
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+    duplicates.push(...(closable.length === group.length ? closable.slice(1) : closable));
+  }
+  return duplicates;
+}
+
+function resetDuplicateConfirm() {
+  clearTimeout(state.duplicateConfirmTimer);
+  state.duplicateConfirmTimer = null;
+  state.duplicateConfirmTabs.clear();
+}
+
+function renderDuplicateButton() {
+  if (!closeDuplicateTabsBtn) {
+    return;
+  }
+  const count = state.duplicateConfirmTimer
+    ? state.duplicateConfirmTabs.size
+    : findDuplicateTabs(state.tabs).length;
+  closeDuplicateTabsBtn.hidden = count === 0;
+  closeDuplicateTabsBtn.textContent = state.duplicateConfirmTimer
+    ? `Confirm: close ${count}`
+    : `Close ${count} duplicate${count === 1 ? '' : 's'}`;
+}
+
+async function closeDuplicateTabs() {
+  if (!state.duplicateConfirmTimer) {
+    state.duplicateConfirmTabs = new Map(findDuplicateTabs(state.tabs).map((tab) => [tab.id, tab.url]));
+    state.duplicateConfirmTimer = setTimeout(() => {
+      resetDuplicateConfirm();
+      renderDuplicateButton();
+    }, 5000);
+    renderDuplicateButton();
+    return;
+  }
+
+  // Tabs may have changed since the first click: close only what was offered.
+  const offered = new Map(state.duplicateConfirmTabs);
+  resetDuplicateConfirm();
+  const [tabs, ownTab] = await Promise.all([fetchBrowserTabs(), getCurrentBrowserTab()]);
+  const duplicates = findDuplicateTabs(tabs, Number(ownTab?.id) || 0)
+    .filter((tab) => offered.get(tab.id) === tab.url);
+  await Promise.all(duplicates.map((tab) => closeBrowserTab(tab.id)));
+  await loadTabs();
+  const openIds = new Set((await fetchBrowserTabs()).map((tab) => tab.id));
+  const closed = duplicates.filter((tab) => !openIds.has(tab.id)).length;
+  const failed = duplicates.length - closed;
+  tabsHelperText.textContent = `Closed ${closed} duplicate tab${closed === 1 ? '' : 's'}.` +
+    (failed ? ` ${failed} could not be closed.` : '');
+}
+
+function filteredTabs() {
+  const words = String(tabSearch?.value || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return state.tabs.filter((tab) => {
+    const text = `${tab.title} ${tab.url}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
 function renderTabsSummary() {
   if (!tabsSummary) {
     return;
@@ -233,7 +322,7 @@ function renderTabsSummary() {
 
   const windowCount = new Set(state.tabs.map((tab) => tab.windowId)).size;
   const audibleCount = state.tabs.filter((tab) => tab.audible).length;
-  tabsSummary.textContent = `${tabCount} tabs across ${windowCount} windows | ${audibleCount > 0 ? `${audibleCount} playing audio` : 'silent'}`;
+  tabsSummary.textContent = `${tabCount} tab${tabCount === 1 ? '' : 's'} across ${windowCount} window${windowCount === 1 ? '' : 's'} | ${audibleCount > 0 ? `${audibleCount} playing audio` : 'silent'}`;
 }
 
 function formatRelativeAge(timestamp, isActive) {
@@ -271,6 +360,7 @@ function renderTabsList() {
 
   tabsList.innerHTML = '';
   renderTabsSummary();
+  renderDuplicateButton();
 
   if (!state.tabs.length) {
     if (tabsCount) {
@@ -286,8 +376,8 @@ function renderTabsList() {
     return;
   }
 
-  const items = state.tabs
-    .slice()
+  const isFiltering = Boolean(tabSearch?.value.trim());
+  const items = filteredTabs()
     .sort((a, b) => {
       if (a.active !== b.active) {
         return a.active ? -1 : 1;
@@ -300,7 +390,7 @@ function renderTabsList() {
       }
       return a.index - b.index;
     });
-  const visibleItems = state.tabsExpanded ? items : items.slice(0, VISIBLE_TABS_COLLAPSED);
+  const visibleItems = state.tabsExpanded || isFiltering ? items : items.slice(0, VISIBLE_TABS_COLLAPSED);
 
   if (tabsCount) {
     tabsCount.textContent = `${visibleItems.length}/${items.length} shown`;
@@ -308,19 +398,25 @@ function renderTabsList() {
   if (tabsHelperText) {
     const audibleCount = items.filter((tab) => tab.audible).length;
     tabsHelperText.textContent = audibleCount > 0
-      ? `${audibleCount} tabs are currently playing audio.`
+      ? `${audibleCount} tab${audibleCount === 1 ? ' is' : 's are'} currently playing audio.`
       : 'Click any tab card to jump to it.';
   }
 
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'status-empty';
+    empty.textContent = 'No open tabs match this filter.';
+    tabsList.appendChild(empty);
+  }
+
   for (const tab of visibleItems) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'tab-item';
+    const item = document.createElement('div');
+    item.className = 'tab-item';
     if (tab.active) {
-      button.classList.add('is-active');
+      item.classList.add('is-active');
     }
     if (tab.audible) {
-      button.classList.add('is-audible');
+      item.classList.add('is-audible');
     }
 
     const top = document.createElement('div');
@@ -337,7 +433,7 @@ function renderTabsList() {
     fallback.textContent = getMonogram({ url: tab.url, name: tab.title });
     setupCachedIcon(favicon, fallback, [
       tab.favIconUrl,
-      ...getFaviconUrls(tab.url)
+      ...getFaviconUrls(tab.url, { allowRemote: false })
     ]);
 
     const name = document.createElement('p');
@@ -385,7 +481,6 @@ function renderTabsList() {
     const line = document.createElement('p');
     line.className = 'tab-url';
     line.textContent = tab.url || 'Internal browser page';
-    line.title = tab.url || 'Internal browser page';
 
     const meta = document.createElement('div');
     meta.className = 'tab-meta';
@@ -401,17 +496,25 @@ function renderTabsList() {
     meta.appendChild(host);
     meta.appendChild(activeAge);
 
-    button.appendChild(top);
-    button.appendChild(line);
-    button.appendChild(meta);
-    button.addEventListener('click', () => {
+    // Covers the card so all of it is clickable without nesting the close button.
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'tab-jump';
+    jumpBtn.title = tab.url || 'Internal browser page';
+    jumpBtn.setAttribute('aria-label', `Switch to ${tab.title}`);
+    jumpBtn.addEventListener('click', () => {
       focusBrowserTab(tab.id, tab.windowId);
     });
-    tabsList.appendChild(button);
+
+    item.appendChild(jumpBtn);
+    item.appendChild(top);
+    item.appendChild(line);
+    item.appendChild(meta);
+    tabsList.appendChild(item);
   }
 
   if (tabsToggleBtn) {
-    if (items.length > VISIBLE_TABS_COLLAPSED) {
+    if (!isFiltering && items.length > VISIBLE_TABS_COLLAPSED) {
       tabsToggleBtn.hidden = false;
       tabsToggleBtn.textContent = state.tabsExpanded ? 'Show fewer' : `Show all (${items.length})`;
     } else {

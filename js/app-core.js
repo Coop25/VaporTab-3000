@@ -18,6 +18,8 @@ const STORAGE_MIGRATION_KEY = 'new-tab-extension-storage-migration-v1';
 const persistentStorageCache = new Map();
 let persistentStorageInitialized = false;
 let persistentStorageArea = null;
+const persistentStoragePendingWrites = new Map();
+const persistentStorageFailedWrites = new Set();
 
 function getExtensionStorageArea() {
   if (typeof browser !== 'undefined' && browser.storage?.local) {
@@ -87,16 +89,41 @@ function readPersistentStorage(key) {
   return persistentStorageInitialized ? null : localStorage.getItem(key);
 }
 
+// Echoes of this page's own writes are ignored by the storage sync listener.
+function trackPersistentStorageWrite(key, operation) {
+  persistentStoragePendingWrites.set(key, (persistentStoragePendingWrites.get(key) || 0) + 1);
+  return operation.finally(() => {
+    const remaining = (persistentStoragePendingWrites.get(key) || 1) - 1;
+    if (remaining > 0) {
+      persistentStoragePendingWrites.set(key, remaining);
+    } else {
+      persistentStoragePendingWrites.delete(key);
+    }
+  });
+}
+
 function writePersistentStorage(key, value) {
   const normalizedValue = String(value);
+  if (
+    persistentStorageArea &&
+    persistentStorageCache.get(key) === normalizedValue &&
+    !persistentStorageFailedWrites.has(key)
+  ) {
+    return;
+  }
   persistentStorageCache.set(key, normalizedValue);
+  persistentStorageFailedWrites.delete(key);
 
   if (!persistentStorageArea) {
     localStorage.setItem(key, normalizedValue);
     return;
   }
 
-  extensionStorageSet(persistentStorageArea, { [key]: normalizedValue }).catch((error) => {
+  trackPersistentStorageWrite(
+    key,
+    extensionStorageSet(persistentStorageArea, { [key]: normalizedValue })
+  ).catch((error) => {
+    persistentStorageFailedWrites.add(key);
     console.error(`Unable to save ${key} to extension storage`, error);
   });
 }
@@ -109,8 +136,47 @@ function removePersistentStorage(key) {
     return;
   }
 
-  extensionStorageRemove(persistentStorageArea, key).catch((error) => {
+  trackPersistentStorageWrite(key, extensionStorageRemove(persistentStorageArea, key)).catch((error) => {
     console.error(`Unable to remove ${key} from extension storage`, error);
+  });
+}
+
+// Several new-tab pages can be open at once. Without this, each page keeps
+// saving its own stale copy and overwrites what the others recorded.
+function setupPersistentStorageSync(onExternalChange) {
+  const storageApi = typeof browser !== 'undefined' && browser.storage
+    ? browser.storage
+    : (typeof chrome !== 'undefined' ? chrome.storage : null);
+  if (!persistentStorageArea || !storageApi?.onChanged) {
+    return;
+  }
+
+  const applicationKeys = new Set(Object.values(STORAGE_KEYS));
+  storageApi.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local') {
+      return;
+    }
+
+    const changedKeys = new Set();
+    for (const [key, change] of Object.entries(changes)) {
+      if (
+        !applicationKeys.has(key) ||
+        persistentStoragePendingWrites.has(key) ||
+        persistentStorageCache.get(key) === change.newValue
+      ) {
+        continue;
+      }
+      if (change.newValue === undefined) {
+        persistentStorageCache.delete(key);
+      } else {
+        persistentStorageCache.set(key, change.newValue);
+      }
+      changedKeys.add(key);
+    }
+
+    if (changedKeys.size) {
+      onExternalChange(changedKeys);
+    }
   });
 }
 
@@ -182,6 +248,9 @@ const state = {
   watchSourceId: readPersistentStorage(STORAGE_KEYS.watchSource) || ''
 };
 
+document.documentElement.setAttribute('data-theme', state.theme);
+document.body.setAttribute('data-theme', state.theme);
+
 function hydrateStateFromPersistentStorage() {
   state.activeTag = readPersistentStorage(STORAGE_KEYS.tag) || 'all';
   state.expanded = readPersistentStorage(STORAGE_KEYS.expanded) === '1';
@@ -191,12 +260,14 @@ function hydrateStateFromPersistentStorage() {
   state.bookmarkOrder = loadBookmarkOrder();
   state.bookmarkOrderLocked = readPersistentStorage(STORAGE_KEYS.bookmarkOrderLocked) !== '0';
   state.tabActivity = loadTabActivity();
+  state.collapsedShells = loadCollapsedShells();
   state.watchSourceId = readPersistentStorage(STORAGE_KEYS.watchSource) || '';
 }
 
 const VISIBLE_COLLAPSED = 16;
 const VISIBLE_TABS_COLLAPSED = 8;
 const STATUS_REFRESH_MS = 300000;
+const STATUS_FETCH_TIMEOUT_MS = 15000;
 const GITHUB_STATUS_URL = 'https://www.githubstatus.com';
 const GITHUB_STATUS_HISTORY_URL = 'https://www.githubstatus.com/history';
 const DEFAULT_STATUS_SOURCES = [
@@ -287,9 +358,18 @@ const calcLatency = document.getElementById('calcLatency');
 const calcChars = document.getElementById('calcChars');
 const calcLines = document.getElementById('calcLines');
 const calcBytes = document.getElementById('calcBytes');
+const statusTypeInput = document.getElementById('statusTypeInput');
+const statusTypeHint = document.getElementById('statusTypeHint');
+const tabSearch = document.getElementById('tabSearch');
+const closeDuplicateTabsBtn = document.getElementById('closeDuplicateTabsBtn');
+const exportSettingsBtn = document.getElementById('exportSettingsBtn');
+const importSettingsBtn = document.getElementById('importSettingsBtn');
+const importSettingsFile = document.getElementById('importSettingsFile');
+const settingsMessage = document.getElementById('settingsMessage');
 const monitorShells = Array.from(document.querySelectorAll('.monitor-shell[data-shell-id]'));
 
 state.statusIsRefreshing = false;
+state.statusRefreshQueued = false;
 state.statusNextRefreshAt = Date.now() + STATUS_REFRESH_MS;
 state.statusEditMode = false;
 state.editingStatusId = '';
@@ -300,8 +380,14 @@ state.calcMode = 'base64';
 state.calcDirection = 'encode';
 state.calcToken = 0;
 state.bookmarkListenersAttached = false;
+state.bookmarksAreFallback = false;
+state.siteIcons = new Map();
+state.bookmarkNoticeMode = '';
+state.dialogOpener = null;
 state.tabs = [];
 state.tabsReloadTimer = null;
+state.duplicateConfirmTimer = null;
+state.duplicateConfirmTabs = new Map();
 state.tabListenersAttached = false;
 state.collapsedShells = loadCollapsedShells();
 state.bookmarkMatchResolver = null;
@@ -419,6 +505,12 @@ function applyTheme(themeName) {
   document.documentElement.setAttribute('data-theme', nextTheme);
   document.body.setAttribute('data-theme', nextTheme);
   writePersistentStorage(STORAGE_KEYS.theme, nextTheme);
+  try {
+    // Extension storage is async; this copy lets the next page start in the right theme.
+    localStorage.setItem(STORAGE_KEYS.theme, nextTheme);
+  } catch {
+    // The theme still applies once extension storage has loaded.
+  }
   applyThemeCopy(nextTheme);
 
   if (themeSwitcher instanceof HTMLSelectElement) {
@@ -439,8 +531,12 @@ function updateClock() {
     day: 'numeric'
   });
 
-  clockTime.textContent = timeLabel;
-  clockDate.textContent = dateLabel;
+  if (clockTime.textContent !== timeLabel) {
+    clockTime.textContent = timeLabel;
+  }
+  if (clockDate.textContent !== dateLabel) {
+    clockDate.textContent = dateLabel;
+  }
 }
 
 function createOrbitalSpikeShape() {
@@ -604,7 +700,7 @@ function isSimilarBookmarkUrl(targetUrl, candidateUrl) {
   if (target.pathname === '/' || candidate.pathname === '/') {
     return true;
   }
-  return target.pathname.startsWith(candidate.pathname) || candidate.pathname.startsWith(target.pathname);
+  return target.pathname.startsWith(`${candidate.pathname}/`) || candidate.pathname.startsWith(`${target.pathname}/`);
 }
 
 function isStackFolderTitle(title) {
@@ -615,6 +711,13 @@ function stripStackFolderPrefix(title) {
   return String(title || '').replace(/^\s*\[stack\]\s*/i, '').trim() || 'Bookmark Stack';
 }
 
+// Firefox reports separators as nodes with a "data:" URL and saved smart
+// folders as "place:" URLs. Neither is a page that can be opened.
+function isBookmarkPageNode(node) {
+  const url = String(node?.url || '');
+  return Boolean(url) && node.type !== 'separator' && url !== 'data:' && !/^place:/i.test(url);
+}
+
 function collectBookmarkUrls(nodes) {
   const out = [];
   if (!Array.isArray(nodes)) {
@@ -623,6 +726,9 @@ function collectBookmarkUrls(nodes) {
 
   for (const node of nodes) {
     if (node?.url) {
+      if (!isBookmarkPageNode(node)) {
+        continue;
+      }
       out.push({
         id: node.id || '',
         parentId: node.parentId || '',
@@ -640,13 +746,32 @@ function collectBookmarkUrls(nodes) {
   return out;
 }
 
-function getFaviconUrls(url) {
+// Only a public site's origin may be sent to the remote favicon service:
+// never paths, query strings, local machines, or browser-internal pages.
+function getPublicSiteOrigin(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    const isIpAddress = host.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+    const isLocalName = !host.includes('.') ||
+      /\.(local|localhost|localdomain|localnet|internal|intranet|lan|home|corp|private|domain|workgroup|test|example|invalid|onion|alt|home\.arpa)$/.test(host);
+    if (!/^https?:$/.test(parsed.protocol) || isIpAddress || isLocalName) {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+function getFaviconUrls(url, { allowRemote = true } = {}) {
   if (!url) {
     return [];
   }
 
-  const urls = [];
+  const urls = getSiteIconKeys(url).map((key) => state.siteIcons.get(key)).filter(Boolean).slice(0, 1);
   if (
+    location.protocol === 'chrome-extension:' &&
     typeof chrome !== 'undefined' &&
     chrome.runtime &&
     typeof chrome.runtime.getURL === 'function'
@@ -657,9 +782,12 @@ function getFaviconUrls(url) {
     urls.push(faviconUrl.toString());
   }
 
-  urls.push(
-    `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(url)}&size=64`
-  );
+  const publicOrigin = allowRemote ? getPublicSiteOrigin(url) : '';
+  if (publicOrigin) {
+    urls.push(
+      `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(publicOrigin)}&size=64`
+    );
+  }
   return urls;
 }
 
@@ -1006,6 +1134,12 @@ async function queryTabs(queryInfo) {
 }
 
 async function getCurrentBrowserTab() {
+  // The tab hosting this page, even if focus has moved somewhere else.
+  const own = await Promise.resolve(getTabsApi()?.getCurrent?.()).catch(() => null);
+  if (Number.isInteger(own?.id)) {
+    return own;
+  }
+
   const primary = await queryTabs({ active: true, currentWindow: true }).catch(() => []);
   if (Array.isArray(primary) && primary.length) {
     return primary[0];
@@ -1041,3 +1175,18 @@ async function getCurrentTabInfo() {
   };
 }
 
+function rememberDialogOpener() {
+  state.dialogOpener = document.activeElement;
+}
+
+function restoreDialogFocus() {
+  const opener = state.dialogOpener;
+  state.dialogOpener = null;
+  if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected) {
+    opener.focus();
+  }
+}
+
+function getOpenDialog() {
+  return [stackModal, statusModal, bookmarkMatchModal].find((dialog) => dialog && !dialog.hidden) || null;
+}

@@ -96,6 +96,22 @@ function commandPaletteStaticItems() {
       run: () => openStatusModal()
     },
     {
+      id: 'action-filter-tabs',
+      kind: 'Action',
+      title: 'Filter open tabs',
+      subtitle: 'Find a tab by title or address',
+      keywords: 'search find windows',
+      run: () => commandPaletteOpenPanel('tabs', '#tabSearch')
+    },
+    {
+      id: 'action-export-settings',
+      kind: 'Action',
+      title: 'Export settings',
+      subtitle: 'Save a backup file of your VaporTab settings',
+      keywords: 'backup save download',
+      run: () => exportSettings()
+    },
+    {
       id: 'action-tour',
       kind: 'Help',
       title: 'Start guided tour',
@@ -316,7 +332,7 @@ function closeCommandPalette({ restoreFocus = true } = {}) {
 }
 
 function openCommandPalette() {
-  if (document.body.classList.contains('tour-active')) {
+  if (document.body.classList.contains('tour-active') || getOpenDialog()) {
     return;
   }
   if (typeof setSidebarDrawerOpen === 'function') {
@@ -346,6 +362,9 @@ function commandPaletteRunItem(index = commandPaletteActiveIndex) {
 }
 
 function handleCommandPaletteKeydown(event) {
+  if (event.isComposing) {
+    return;
+  }
   const modifierPressed = event.ctrlKey || event.metaKey;
   if (modifierPressed && event.key.toLowerCase() === 'k') {
     event.preventDefault();
@@ -369,7 +388,7 @@ function handleCommandPaletteKeydown(event) {
   } else if (event.key === 'ArrowUp') {
     event.preventDefault();
     commandPaletteSetActiveIndex(commandPaletteActiveIndex - 1);
-  } else if (event.key === 'Enter') {
+  } else if (event.key === 'Enter' && document.activeElement !== commandPaletteClose) {
     event.preventDefault();
     commandPaletteRunItem();
   } else if (event.key === 'Tab') {

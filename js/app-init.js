@@ -63,6 +63,7 @@ searchInput.addEventListener('input', renderBookmarks);
 searchInput.addEventListener('keydown', handleSearchSubmit);
 
 refreshBtn.addEventListener('click', () => {
+  helperText.textContent = '';
   loadBookmarks();
 });
 if (refreshTabsBtn) {
@@ -71,6 +72,8 @@ if (refreshTabsBtn) {
   });
 }
 if (tabsToggleBtn) {
+  tabSearch.addEventListener('input', renderTabsList);
+  closeDuplicateTabsBtn.addEventListener('click', closeDuplicateTabs);
   tabsToggleBtn.addEventListener('click', () => {
     state.tabsExpanded = !state.tabsExpanded;
     writePersistentStorage(STORAGE_KEYS.tabsExpanded, state.tabsExpanded ? '1' : '0');
@@ -111,7 +114,7 @@ if (createStackBtn) {
 if (stackNameInput) {
   stackNameInput.addEventListener('input', renderStackModal);
   stackNameInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !createStackBtn.disabled) {
+    if (event.key === 'Enter' && !event.isComposing && !createStackBtn.disabled) {
       createStackFromDraft();
     }
   });
@@ -137,6 +140,8 @@ document.addEventListener('click', (event) => {
 });
 
 addStatusBtn.addEventListener('click', addStatusSourceFromInputs);
+statusTypeInput.addEventListener('change', updateStatusTypeHint);
+statusUrlInput.addEventListener('input', () => statusUrlInput.setCustomValidity(''));
 statusUrlInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     addStatusSourceFromInputs();
@@ -266,7 +271,37 @@ if (calcInput) {
     runCalculator();
   });
 }
+function keepTabKeyInDialog(event, dialog) {
+  const focusable = Array.from(dialog.querySelectorAll('button, input, select, [tabindex="0"]'))
+    .filter((element) => !element.disabled && element.getClientRects().length > 0);
+  if (!focusable.length) {
+    return;
+  }
+
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const outside = !dialog.contains(document.activeElement);
+  if (event.shiftKey && (outside || document.activeElement === first)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (outside || document.activeElement === last)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 document.addEventListener('keydown', (event) => {
+  // The command palette has already dealt with this key.
+  if (event.defaultPrevented) {
+    return;
+  }
+  if (event.key === 'Tab') {
+    const dialog = getOpenDialog();
+    if (dialog) {
+      keepTabKeyInDialog(event, dialog);
+    }
+    return;
+  }
   if (event.key === 'Escape' && document.body.classList.contains('sidebar-drawer-open')) {
     setSidebarDrawerOpen(false);
     return;
@@ -289,9 +324,53 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+function applyExternalStorageChanges(changedKeys) {
+  if (changedKeys.has(STORAGE_KEYS.clicks)) {
+    state.clicks = loadClicks();
+  }
+  if (changedKeys.has(STORAGE_KEYS.bookmarkOrder)) {
+    state.bookmarkOrder = loadBookmarkOrder();
+  }
+  if (changedKeys.has(STORAGE_KEYS.bookmarkOrderLocked)) {
+    state.bookmarkOrderLocked = readPersistentStorage(STORAGE_KEYS.bookmarkOrderLocked) !== '0';
+  }
+  if (changedKeys.has(STORAGE_KEYS.tabActivity)) {
+    state.tabActivity = loadTabActivity();
+  }
+  if (changedKeys.has(STORAGE_KEYS.collapsedShells)) {
+    state.collapsedShells = loadCollapsedShells();
+  }
+  if (changedKeys.has(STORAGE_KEYS.theme)) {
+    applyTheme(readPersistentStorage(STORAGE_KEYS.theme) || 'lcars');
+  }
+
+  const bookmarkKeys = [STORAGE_KEYS.clicks, STORAGE_KEYS.bookmarkOrder, STORAGE_KEYS.bookmarkOrderLocked];
+  if (!state.draggedBookmarkKey && bookmarkKeys.some((key) => changedKeys.has(key))) {
+    renderBookmarks();
+  }
+
+  if (changedKeys.has(STORAGE_KEYS.statusSources) || changedKeys.has(STORAGE_KEYS.watchSource)) {
+    const previousWatchId = state.watchSourceId;
+    const previousWatchUrl = getWatchSource()?.url;
+    state.statusSources = readStatusSources();
+    state.watchSourceId = readPersistentStorage(STORAGE_KEYS.watchSource) || '';
+    // The id leaves out the port and path, so compare the address as well.
+    if (state.watchSourceId !== previousWatchId || getWatchSource()?.url !== previousWatchUrl) {
+      // Drop any request still running for the previous source.
+      state.githubIncident = null;
+      state.githubIncidentRefreshToken += 1;
+      state.githubIncidentIsRefreshing = false;
+    }
+    renderStatusList();
+    renderGitHubIncidentCard();
+    refreshOperationsSidebar();
+  }
+}
+
 async function initializeApplication() {
   await initializePersistentStorage();
   hydrateStateFromPersistentStorage();
+  setupPersistentStorageSync(applyExternalStorageChanges);
 
   updateClock();
   setInterval(updateClock, 1000);
@@ -300,6 +379,7 @@ async function initializeApplication() {
   setInterval(updateOrbitalActivityOrb, 760);
   setupMonitorShells();
   setupBookmarkListeners();
+  setupSiteIconListener();
   updateCalcUi();
   runCalculator();
   state.statusSources = readStatusSources();
@@ -311,7 +391,8 @@ async function initializeApplication() {
   renderGitHubIncidentCard();
   renderStatusList();
   refreshOperationsSidebar();
-  setInterval(refreshOperationsSidebar, STATUS_REFRESH_MS);
+  setInterval(refreshOperationsIfDue, 1000);
+  document.addEventListener('visibilitychange', refreshOperationsIfDue);
   setupTabListeners();
   loadTabs();
   setInterval(() => {

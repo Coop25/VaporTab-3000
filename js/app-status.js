@@ -1,12 +1,17 @@
 // Status sources, configurable incident watch, and status-related modals
 function setBookmarkNoticeMode(mode) {
+  const previousMode = state.bookmarkNoticeMode;
+  state.bookmarkNoticeMode = mode;
   if (!footerNote) {
     return;
   }
 
   if (mode === 'ok') {
     footerNote.hidden = true;
-    helperText.textContent = '';
+    // Keep action messages such as "Created stack" through routine reloads.
+    if (previousMode !== 'ok') {
+      helperText.textContent = '';
+    }
     return;
   }
 
@@ -22,15 +27,16 @@ function setBookmarkNoticeMode(mode) {
 
 function readStatusSources() {
   try {
-    const parsed = JSON.parse(readPersistentStorage(STORAGE_KEYS.statusSources) || '[]');
-    if (!Array.isArray(parsed) || !parsed.length) {
+    // Nothing saved means first run; a saved empty list means the user removed them all.
+    const parsed = JSON.parse(readPersistentStorage(STORAGE_KEYS.statusSources) || 'null');
+    if (!Array.isArray(parsed)) {
       return DEFAULT_STATUS_SOURCES
         .map((item) => normalizeStatusSource(item.name, item.url))
         .filter(Boolean);
     }
 
     return parsed
-      .map((item) => normalizeStatusSource(item.name, item.url))
+      .map((item) => normalizeStatusSource(item?.name, item?.url, item?.type))
       .filter(Boolean);
   } catch {
     return DEFAULT_STATUS_SOURCES
@@ -43,20 +49,26 @@ function saveStatusSources() {
   writePersistentStorage(STORAGE_KEYS.statusSources, JSON.stringify(state.statusSources));
 }
 
+function isPingSource(source) {
+  return source?.type === 'ping';
+}
+
+// Up/down checks have no incident history, so the Watch card cannot follow them.
 function getWatchSource() {
-  return state.statusSources.find((source) => source.id === state.watchSourceId) || null;
+  return state.statusSources.find((source) => source.id === state.watchSourceId && !isPingSource(source)) || null;
 }
 
 function ensureWatchSourceSelection() {
   let source = getWatchSource();
   if (!source) {
-    source = state.statusSources.find((item) => {
+    const watchable = state.statusSources.filter((item) => !isPingSource(item));
+    source = watchable.find((item) => {
       try {
         return new URL(item.url).hostname.toLowerCase().includes('githubstatus.com');
       } catch {
         return false;
       }
-    }) || state.statusSources[0] || null;
+    }) || watchable[0] || null;
   }
 
   state.watchSourceId = source?.id || '';
@@ -85,7 +97,7 @@ function getStatusHistoryUrl(url) {
 }
 
 function setWatchSource(sourceId) {
-  if (!state.statusSources.some((source) => source.id === sourceId)) {
+  if (!state.statusSources.some((source) => source.id === sourceId && !isPingSource(source))) {
     return;
   }
 
@@ -120,7 +132,7 @@ function clearStatusDropMarkers() {
   }
 }
 
-function normalizeStatusSource(nameInput, urlInput) {
+function normalizeStatusSource(nameInput, urlInput, type = 'status') {
   const urlRaw = String(urlInput || '').trim();
   if (!urlRaw) {
     return null;
@@ -133,6 +145,19 @@ function normalizeStatusSource(nameInput, urlInput) {
 
   try {
     const parsed = new URL(resolvedUrl);
+    if (!/^https?:$/.test(parsed.protocol)) {
+      return null;
+    }
+    if (type === 'ping') {
+      // The port matters here: one machine often hosts several services.
+      const pingName = String(nameInput || '').trim() || parsed.host;
+      return {
+        id: `ping::${pingName.toLowerCase()}::${parsed.toString()}`,
+        name: pingName,
+        url: parsed.toString(),
+        type: 'ping'
+      };
+    }
     const cleanName = String(nameInput || '').trim() || parsed.hostname.replace(/^www\./, '');
     return {
       id: `${cleanName.toLowerCase()}::${parsed.hostname.toLowerCase()}`,
@@ -166,6 +191,10 @@ function getStatusTone(indicator) {
     return 'down';
   }
   return 'warn';
+}
+
+function getStatusBadgeText(tone) {
+  return tone === 'ok' ? 'LIVE' : tone === 'down' ? 'ALERT' : 'WARN';
 }
 
 function fullDaysBetween(start, end) {
@@ -205,12 +234,52 @@ function getFreshApiUrl(url, requestTime) {
   return parsed.toString();
 }
 
+// Any answer counts as up. The reply itself is unreadable without extra
+// permissions, so a server that responds with an error page still shows as up.
+async function fetchPing(source) {
+  const startedAt = Date.now();
+  try {
+    await fetch(source.url, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS)
+    });
+    return {
+      ok: true,
+      tone: 'ok',
+      description: `Responding (${(Date.now() - startedAt).toLocaleString()} ms)`,
+      checkedAt: startedAt
+    };
+  } catch (error) {
+    const isSecure = source.url.startsWith('https:');
+    return {
+      ok: false,
+      tone: 'down',
+      description: error?.name === 'TimeoutError'
+        ? 'No response in time'
+        : isSecure
+          ? 'No response, or its certificate is not trusted'
+          : 'No response',
+      checkedAt: startedAt
+    };
+  }
+}
+
 async function fetchStatus(source) {
+  if (isPingSource(source)) {
+    return fetchPing(source);
+  }
+
   const endpoint = getStatusApiUrl(source.url);
   const startedAt = Date.now();
 
   try {
-    const res = await fetch(endpoint, { cache: 'no-store' });
+    const res = await fetch(endpoint, {
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS)
+    });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -331,8 +400,9 @@ function renderStatusList() {
       row.classList.add('is-link');
       row.href = source.url;
       row.rel = 'noreferrer';
-      row.title = `Open ${source.name} status page`;
-      row.setAttribute('aria-label', `Open ${source.name} status page`);
+      const linkLabel = isPingSource(source) ? `Open ${source.name}` : `Open ${source.name} status page`;
+      row.title = linkLabel;
+      row.setAttribute('aria-label', linkLabel);
     }
 
     const dragIndicator = document.createElement('span');
@@ -348,7 +418,7 @@ function renderStatusList() {
 
     const badge = document.createElement('span');
     badge.className = `status-badge ${status ? status.tone : 'warn'}`;
-    badge.textContent = status ? (status.ok ? 'LIVE' : 'ERR') : '...';
+    badge.textContent = status ? (status.ok ? getStatusBadgeText(status.tone) : isPingSource(source) ? 'DOWN' : 'ERR') : '...';
 
     top.appendChild(name);
     top.appendChild(badge);
@@ -393,7 +463,9 @@ function renderStatusList() {
         state.draggedStatusId = source.id;
         row.classList.add('is-dragging');
         event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', source.id);
+        // Firefox needs some data to start a drag. Other pages can read it, so
+        // it must not contain the address.
+        event.dataTransfer.setData('text/plain', 'VaporTab service');
       });
       row.addEventListener('dragend', () => {
         state.draggedStatusId = '';
@@ -441,7 +513,9 @@ function renderStatusList() {
       });
 
       controls.appendChild(editBtn);
-      controls.appendChild(watchBtn);
+      if (!isPingSource(source)) {
+        controls.appendChild(watchBtn);
+      }
       controls.appendChild(removeBtn);
 
       row.addEventListener('dragover', (event) => {
@@ -461,7 +535,7 @@ function renderStatusList() {
 
       row.addEventListener('drop', (event) => {
         event.preventDefault();
-        const draggedId = state.draggedStatusId || event.dataTransfer?.getData('text/plain') || '';
+        const draggedId = state.draggedStatusId;
         const draggedIndex = state.statusSources.findIndex((item) => item.id === draggedId);
         const targetIndex = state.statusSources.findIndex((item) => item.id === source.id);
         const bounds = row.getBoundingClientRect();
@@ -503,6 +577,8 @@ function updateStatusPulse() {
 
   let live = 0;
   let down = 0;
+  let degraded = 0;
+  let unreachable = 0;
   let pending = 0;
 
   for (const source of state.statusSources) {
@@ -511,10 +587,14 @@ function updateStatusPulse() {
       pending += 1;
       continue;
     }
-    if (status.ok) {
-      live += 1;
-    } else {
+    if (!status.ok) {
+      unreachable += 1;
+    } else if (status.tone === 'down') {
       down += 1;
+    } else if (status.tone === 'warn') {
+      degraded += 1;
+    } else {
+      live += 1;
     }
   }
 
@@ -523,6 +603,18 @@ function updateStatusPulse() {
   if (down > 0) {
     statusPulse.classList.add('down');
     statusPulseText.textContent = `NET STATUS: ${down} DOWN / ${total}`;
+    return;
+  }
+
+  if (unreachable > 0) {
+    statusPulse.classList.add('down');
+    statusPulseText.textContent = `NET STATUS: ${unreachable} UNREACHABLE / ${total}`;
+    return;
+  }
+
+  if (degraded > 0) {
+    statusPulse.classList.add('warn');
+    statusPulseText.textContent = `NET STATUS: ${degraded} DEGRADED / ${total}`;
     return;
   }
 
@@ -621,7 +713,8 @@ async function refreshGitHubIncidentCard() {
   try {
     const requestOptions = {
       cache: 'no-store',
-      credentials: 'omit'
+      credentials: 'omit',
+      signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS)
     };
     const [statusRes, incidentsRes] = await Promise.all([
       fetch(getFreshApiUrl(getStatusApiUrl(source.url), startedAt), requestOptions),
@@ -654,7 +747,7 @@ async function refreshGitHubIncidentCard() {
     const latestStartedAt = latestIncident?.started_at || latestIncident?.created_at || null;
     const latestEnd = latestResolvedAt || latestStartedAt;
     const incidentIsResolved = Boolean(latestResolvedAt);
-    const currentStreakDays = incidentsAvailable
+    const currentStreakDays = incidentsAvailable && latestIncident
       ? (incidentIsResolved && latestEnd ? fullDaysBetween(latestEnd, startedAt) : 0)
       : '--';
     const statusDescription = statusData?.status?.description || 'Unknown';
@@ -694,7 +787,7 @@ async function refreshGitHubIncidentCard() {
     state.githubIncident = {
       sourceId: source.id,
       tone,
-      badgeText: tone === 'ok' ? 'LIVE' : tone === 'down' ? 'ALERT' : 'WARN',
+      badgeText: getStatusBadgeText(tone),
       currentStreakDays,
       rangeLabel: !incidentsAvailable
         ? `${source.name} incident history unavailable`
@@ -704,7 +797,7 @@ async function refreshGitHubIncidentCard() {
       summary: incidentsAvailable
         ? `${statusDescription}. Last incident: ${lastIncidentName}.`
         : `${statusDescription}. Incident history is not exposed by this status page.`,
-      highScoreLabel: incidentsAvailable
+      highScoreLabel: incidentsAvailable && latestIncident
         ? `High score this year: ${highScore} day${highScore === 1 ? '' : 's'}`
         : 'High score this year: --',
       checkedAt: startedAt,
@@ -741,9 +834,11 @@ async function refreshOperationsSidebar() {
 
 async function refreshStatuses() {
   if (state.statusIsRefreshing) {
+    state.statusRefreshQueued = true;
     return;
   }
 
+  state.statusRefreshQueued = false;
   state.statusIsRefreshing = true;
   setRefreshUi(true);
 
@@ -772,11 +867,30 @@ async function refreshStatuses() {
     state.statusIsRefreshing = false;
     setRefreshUi(false);
   }
+
+  // A source added or edited mid-refresh was not part of the batch above.
+  if (state.statusRefreshQueued) {
+    await refreshStatuses();
+  }
+}
+
+function refreshOperationsIfDue() {
+  if (
+    document.hidden ||
+    state.statusIsRefreshing ||
+    state.draggedStatusId ||
+    Date.now() < state.statusNextRefreshAt
+  ) {
+    return;
+  }
+  refreshOperationsSidebar();
 }
 
 function addStatusSourceFromInputs() {
-  const source = normalizeStatusSource(statusNameInput.value, statusUrlInput.value);
+  const source = normalizeStatusSource(statusNameInput.value, statusUrlInput.value, statusTypeInput.value);
   if (!source) {
+    statusUrlInput.setCustomValidity('Enter a valid http or https address.');
+    statusUrlInput.reportValidity();
     statusUrlInput.focus();
     return;
   }
@@ -785,13 +899,13 @@ function addStatusSourceFromInputs() {
   const duplicateIndex = state.statusSources.findIndex((item) => item.id === source.id);
   let watchSourceChanged = false;
 
-  if (editIndex >= 0) {
-    if (duplicateIndex >= 0 && duplicateIndex !== editIndex) {
-      statusUrlInput.setCustomValidity('That status source already exists.');
-      statusUrlInput.reportValidity();
-      return;
-    }
+  if (duplicateIndex >= 0 && duplicateIndex !== editIndex) {
+    statusUrlInput.setCustomValidity('That status source already exists.');
+    statusUrlInput.reportValidity();
+    return;
+  }
 
+  if (editIndex >= 0) {
     const previousId = state.statusSources[editIndex].id;
     const editedWatchSource = state.watchSourceId === previousId;
     state.statusSources[editIndex] = source;
@@ -802,15 +916,19 @@ function addStatusSourceFromInputs() {
     if (editedWatchSource) {
       watchSourceChanged = true;
       state.watchSourceId = source.id;
-      writePersistentStorage(STORAGE_KEYS.watchSource, source.id);
+      ensureWatchSourceSelection();
       state.githubIncident = null;
       state.githubIncidentRefreshToken += 1;
       state.githubIncidentIsRefreshing = false;
     }
     saveStatusSources();
-  } else if (duplicateIndex < 0) {
+  } else {
     state.statusSources.push(source);
     saveStatusSources();
+    if (!getWatchSource()) {
+      ensureWatchSourceSelection();
+      watchSourceChanged = true;
+    }
   }
 
   statusNameInput.value = '';
@@ -823,6 +941,14 @@ function addStatusSourceFromInputs() {
   }
 }
 
+function updateStatusTypeHint() {
+  const isPing = statusTypeInput.value === 'ping';
+  statusUrlInput.placeholder = isPing ? 'http://192.168.1.10:8000' : 'status page URL';
+  statusTypeHint.textContent = isPing
+    ? 'Checks that the address answers. For a self-signed certificate, open the site and accept its warning first.'
+    : 'Works with public status pages that use the Statuspage format.';
+}
+
 function openStatusModal(sourceId = '') {
   if (!statusModal) {
     return;
@@ -832,9 +958,12 @@ function openStatusModal(sourceId = '') {
   state.editingStatusId = source?.id || '';
   statusNameInput.value = source?.name || '';
   statusUrlInput.value = source?.url || '';
+  statusTypeInput.value = isPingSource(source) ? 'ping' : 'status';
+  updateStatusTypeHint();
   statusUrlInput.setCustomValidity('');
   statusModalTitle.textContent = source ? 'Edit Status Source' : 'Add Status Source';
   addStatusBtn.textContent = source ? 'Save Changes' : 'Add Source';
+  rememberDialogOpener();
   statusModal.hidden = false;
   (source ? statusNameInput : statusUrlInput).focus();
 }
@@ -844,6 +973,7 @@ function closeStatusModal() {
     return;
   }
   statusModal.hidden = true;
+  restoreDialogFocus();
   state.editingStatusId = '';
   statusNameInput.value = '';
   statusUrlInput.value = '';

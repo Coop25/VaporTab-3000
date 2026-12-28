@@ -24,12 +24,14 @@ $packageFiles = @(
   'manifest.json'
   'new-tab.html'
   'styles.css'
+  'js/site-icons.js'
   'js/app-core.js'
   'js/app-status.js'
   'js/app-tabs.js'
   'js/app-bookmarks.js'
   'js/app-tour.js'
   'js/app-command-palette.js'
+  'js/app-backup.js'
   'js/app-init.js'
   'icons/icon-16.png'
   'icons/icon-32.png'
@@ -37,8 +39,13 @@ $packageFiles = @(
   'icons/icon-128.png'
 )
 
+# Firefox has no favicon permission, so its package saves icons from open tabs.
+$firefoxOnlyFiles = @(
+  'js/firefox-icon-saver.js'
+)
+
 $missingFiles = @(
-  foreach ($relativePath in $packageFiles) {
+  foreach ($relativePath in $packageFiles + $firefoxOnlyFiles) {
     $sourcePath = Join-Path $projectRoot ($relativePath -replace '/', [IO.Path]::DirectorySeparatorChar)
     if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
       $relativePath
@@ -62,10 +69,16 @@ $results = foreach ($target in $targets) {
   # package receives a small browser-specific manifest while sharing all
   # runtime files.
   $targetManifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+  $targetFiles = $packageFiles
   if ($target -eq 'firefox') {
+    $targetFiles = $packageFiles + $firefoxOnlyFiles
+    $targetManifest | Add-Member -NotePropertyName background -NotePropertyValue ([pscustomobject]@{
+      scripts = @('js/site-icons.js') + $firefoxOnlyFiles
+    })
     $targetManifest.permissions = @(
       $targetManifest.permissions | Where-Object { $_ -ne 'favicon' }
     )
+    $targetManifest.PSObject.Properties.Remove('minimum_chrome_version')
   }
   else {
     $targetManifest.PSObject.Properties.Remove('browser_specific_settings')
@@ -84,7 +97,7 @@ $results = foreach ($target in $targets) {
     )
 
     try {
-      foreach ($relativePath in $packageFiles) {
+      foreach ($relativePath in $targetFiles) {
         if ($relativePath -eq 'manifest.json') {
           $manifestEntry = $archive.CreateEntry(
             'manifest.json',
@@ -131,8 +144,8 @@ $results = foreach ($target in $targets) {
   $verificationArchive = [IO.Compression.ZipFile]::OpenRead($archivePath)
   try {
     $archiveEntries = @($verificationArchive.Entries | ForEach-Object FullName)
-    $unexpectedEntries = @($archiveEntries | Where-Object { $_ -notin $packageFiles })
-    $absentEntries = @($packageFiles | Where-Object { $_ -notin $archiveEntries })
+    $unexpectedEntries = @($archiveEntries | Where-Object { $_ -notin $targetFiles })
+    $absentEntries = @($targetFiles | Where-Object { $_ -notin $archiveEntries })
 
     if ($unexpectedEntries.Count -gt 0 -or $absentEntries.Count -gt 0) {
       throw "$archiveName failed package verification."
@@ -145,7 +158,7 @@ $results = foreach ($target in $targets) {
   [pscustomobject]@{
     Browser = $target
     Package = $archivePath
-    Files = $packageFiles.Count
+    Files = $targetFiles.Count
     SizeKB = [math]::Round((Get-Item -LiteralPath $archivePath).Length / 1KB, 1)
   }
 }
