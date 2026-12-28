@@ -463,7 +463,9 @@ function renderStatusList() {
         state.draggedStatusId = source.id;
         row.classList.add('is-dragging');
         event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', source.id);
+        // Firefox needs some data to start a drag. Other pages can read it, so
+        // it must not contain the address.
+        event.dataTransfer.setData('text/plain', 'VaporTab service');
       });
       row.addEventListener('dragend', () => {
         state.draggedStatusId = '';
@@ -533,7 +535,7 @@ function renderStatusList() {
 
       row.addEventListener('drop', (event) => {
         event.preventDefault();
-        const draggedId = state.draggedStatusId || event.dataTransfer?.getData('text/plain') || '';
+        const draggedId = state.draggedStatusId;
         const draggedIndex = state.statusSources.findIndex((item) => item.id === draggedId);
         const targetIndex = state.statusSources.findIndex((item) => item.id === source.id);
         const bounds = row.getBoundingClientRect();

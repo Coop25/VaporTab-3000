@@ -326,6 +326,17 @@ test('one host can have several checks, and repeats are reported', options, asyn
     return [add('/a'), add('/b'), add('/b')];
   }, site.origin);
   assert.deepEqual(result, [[1, true], [2, true], [2, false]]);
+  const dragged = await page.evaluate(() => {
+    closeStatusModal();
+    state.statusEditMode = true;
+    renderStatusList();
+    const row = Array.from(document.querySelectorAll('.status-item')).at(-1);
+    const event = new DragEvent('dragstart', { dataTransfer: new DataTransfer(), bubbles: true });
+    row.dispatchEvent(event);
+    return [event.dataTransfer.getData('text/plain'), state.draggedStatusId];
+  });
+  assert.equal(dragged[0], 'VaporTab service');
+  assert.match(dragged[1], /^ping::/);
   await run(() => chrome.storage.local.remove('new-tab-status-sources'));
 });
 
