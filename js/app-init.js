@@ -350,8 +350,15 @@ function applyExternalStorageChanges(changedKeys) {
   }
 
   if (changedKeys.has(STORAGE_KEYS.statusSources) || changedKeys.has(STORAGE_KEYS.watchSource)) {
+    const previousWatchId = state.watchSourceId;
     state.statusSources = readStatusSources();
     state.watchSourceId = readPersistentStorage(STORAGE_KEYS.watchSource) || '';
+    if (state.watchSourceId !== previousWatchId) {
+      // Drop any request still running for the previous source.
+      state.githubIncident = null;
+      state.githubIncidentRefreshToken += 1;
+      state.githubIncidentIsRefreshing = false;
+    }
     renderStatusList();
     renderGitHubIncidentCard();
     refreshOperationsSidebar();

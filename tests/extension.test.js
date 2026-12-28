@@ -302,6 +302,23 @@ test('one host can have several checks, and repeats are reported', options, asyn
   await run(() => chrome.storage.local.remove('new-tab-status-sources'));
 });
 
+test('a Watch change in another page interrupts a slow check', options, async () => {
+  const page = await app.openPage();
+  const target = await page.evaluate(() => {
+    window.requested = [];
+    window.fetch = (url) => { window.requested.push(String(url)); return new Promise(() => {}); };
+    state.githubIncidentIsRefreshing = false;
+    refreshGitHubIncidentCard();
+    window.requested = [];
+    const next = state.statusSources.find((source) => source.id !== state.watchSourceId);
+    return { id: next.id, incidents: getStatusSiblingUrl(next.url, 'incidents.json') };
+  });
+  await run((id) => chrome.storage.local.set({ 'new-tab-watch-source': id }), target.id);
+  await waitFor(() => page.evaluate((url) => window.requested.some((item) => item.startsWith(url)), target.incidents),
+    'the new Watch source was not requested');
+  await run(() => chrome.storage.local.remove('new-tab-watch-source'));
+});
+
 test('two open pages do not lose clicks', options, async () => {
   const pages = [await app.openPage(), await app.openPage()];
   for (const [index, page] of pages.entries()) {
