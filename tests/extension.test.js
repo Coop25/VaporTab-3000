@@ -231,6 +231,21 @@ test('stacks with equal names keep their own keys when folders move', options, a
   ]);
 });
 
+test('editing the last of two equal stacks does not take over old clicks', options, async () => {
+  const page = await app.openPage();
+  assert.deepEqual(await page.evaluate(() => {
+    const key = 'stack::x::twin::2';
+    const stack = { type: 'stack', name: 'Twin', folderId: '2', metricPrefix: 'stack::x::', metricKey: key };
+    saveClicks = () => {};
+    saveBookmarkOrder = () => {};
+    state.allBookmarks = [stack];
+    state.clicks = { 'stack::x::twin': 12 };
+    state.bookmarkOrder = [key];
+    transferStackMetrics(stack, 'twin');
+    return [state.bookmarkOrder, getBookmarkClicks(key)];
+  }), [['stack::x::twin::2'], 0]);
+});
+
 test('icon lookups never expose private addresses', options, async () => {
   const lookups = await run(() => ['http://localhost:8/x', 'http://192.168.1.4/', 'about:config', 'file:///C:/a', 'http://payroll.office.localdomain/', 'https://ex.com/p?token=1']
     .map((url) => getFaviconUrls(url).filter((item) => item.includes('gstatic')).map(decodeURIComponent).join('')));

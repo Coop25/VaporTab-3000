@@ -670,12 +670,14 @@ async function removeBrowserBookmark(id) {
 
 // Stack click counts and positions are keyed by name, so carry them over on rename.
 function transferStackMetrics(stack, cleanName) {
+  if (cleanName.toLowerCase() === stack.name.toLowerCase()) {
+    return;
+  }
   const oldKey = stack.metricKey;
   let newKey = getStackMetricKey(stack.metricPrefix, cleanName);
   if (newKey !== oldKey && state.allBookmarks.some((bookmark) => bookmark.metricKey === newKey)) {
     newKey = `${newKey}::${stack.folderId}`;
   }
-  // Checked last: a stack that shares its name already has the longer key.
   if (newKey === oldKey) {
     return;
   }
