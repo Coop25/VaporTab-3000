@@ -19,6 +19,7 @@ const persistentStorageCache = new Map();
 let persistentStorageInitialized = false;
 let persistentStorageArea = null;
 const persistentStoragePendingWrites = new Map();
+const persistentStorageFailedWrites = new Set();
 
 function getExtensionStorageArea() {
   if (typeof browser !== 'undefined' && browser.storage?.local) {
@@ -103,10 +104,15 @@ function trackPersistentStorageWrite(key, operation) {
 
 function writePersistentStorage(key, value) {
   const normalizedValue = String(value);
-  if (persistentStorageArea && persistentStorageCache.get(key) === normalizedValue) {
+  if (
+    persistentStorageArea &&
+    persistentStorageCache.get(key) === normalizedValue &&
+    !persistentStorageFailedWrites.has(key)
+  ) {
     return;
   }
   persistentStorageCache.set(key, normalizedValue);
+  persistentStorageFailedWrites.delete(key);
 
   if (!persistentStorageArea) {
     localStorage.setItem(key, normalizedValue);
@@ -117,6 +123,7 @@ function writePersistentStorage(key, value) {
     key,
     extensionStorageSet(persistentStorageArea, { [key]: normalizedValue })
   ).catch((error) => {
+    persistentStorageFailedWrites.add(key);
     console.error(`Unable to save ${key} to extension storage`, error);
   });
 }

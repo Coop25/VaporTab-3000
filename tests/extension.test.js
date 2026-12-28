@@ -294,6 +294,20 @@ test('two open pages do not lose clicks', options, async () => {
   assert.deepEqual([clicks['key-0'], clicks['key-1']], [1, 1]);
 });
 
+test('a setting that failed to save can be saved again', options, async () => {
+  const page = await app.openPage();
+  await page.evaluate(async () => {
+    const realSet = extensionStorageSet;
+    extensionStorageSet = async () => { throw new Error('quota'); };
+    writePersistentStorage(STORAGE_KEYS.tag, 'retry-me');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    extensionStorageSet = realSet;
+    writePersistentStorage(STORAGE_KEYS.tag, 'retry-me');
+  });
+  await waitFor(async () => await readSetting('new-tab-active-tag') === 'retry-me', 'setting was not saved again');
+  await run(() => chrome.storage.local.remove('new-tab-active-tag'));
+});
+
 test('a blocked address gives feedback', options, async () => {
   const page = await app.openPage();
   await page.evaluate((url) => { navigateCurrentTab(url); }, isFirefox ? 'about:config' : 'javascript:void(0)');
