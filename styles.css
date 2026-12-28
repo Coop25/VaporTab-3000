@@ -4500,6 +4500,8 @@ body[data-theme='lcars'] .stack-edit-menu-item {
   background: linear-gradient(160deg, rgba(10, 6, 24, 0.94), rgba(22, 9, 45, 0.82));
   box-shadow: inset 0 0 0 1px rgba(255, 71, 216, 0.08);
   color: inherit;
+  font: 13.3333px Arial, sans-serif;
+  letter-spacing: normal;
   text-align: left;
   padding: 9px 10px;
   cursor: pointer;
@@ -4508,6 +4510,21 @@ body[data-theme='lcars'] .stack-edit-menu-item {
   gap: 6px;
   position: relative;
   transition: border-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tab-jump {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.tab-item .tab-close {
+  position: relative;
+  z-index: 2;
 }
 
 .tab-item::before {

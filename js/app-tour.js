@@ -22,7 +22,7 @@ const TOUR_STEPS = [
   {
     target: '#themeSwitcher',
     title: 'Choose a theme',
-    copy: 'Use this dropdown to switch instantly between LCARS, Synthwave, Dark Mode, Terminal UI, and Old PC Dark. Your selection is remembered for future new tabs.'
+    copy: 'Use this dropdown to switch instantly between LCARS, Synthwave, Dark Mode, Terminal UI, Old PC Dark, Orbital Command, and Green Matrix. Your selection is remembered for future new tabs.'
   },
   {
     target: '.github-incident-block',
@@ -42,7 +42,7 @@ const TOUR_STEPS = [
   {
     target: '.bookmark-terminal .input-row',
     title: 'Search and launch',
-    copy: 'Search your bookmarks by name or URL. If there is no match, pressing Enter runs a web search, while Reload refreshes the bookmark library.'
+    copy: 'Search your bookmarks by name or URL. Pressing Enter opens a typed address or runs a web search, while Reload refreshes the bookmark library.'
   },
   {
     target: '#openStackModalBtn',

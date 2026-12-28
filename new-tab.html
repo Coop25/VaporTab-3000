@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="icons/icon-16.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png" />
   <link rel="shortcut icon" type="image/png" href="icons/icon-32.png" />
-  <link rel="stylesheet" href="styles.css?v=20260809.35" />
+  <link rel="stylesheet" href="styles.css?v=20261228.1" />
 </head>
 <body>
   <div class="scene" aria-hidden="true">
@@ -93,7 +93,7 @@
         <p class="tower-model" data-theme-copy="nodeModel">VT-3000</p>
       </div>
 
-      <section class="tower-block clock-block" aria-live="polite">
+      <section class="tower-block clock-block">
         <div id="orbitalActivityOrb" class="orbital-activity-orb" role="img" aria-label="Morphing orbital energy anomaly">
           <span class="orbital-spike-aura" aria-hidden="true"></span>
           <span class="orbital-spike-shell" aria-hidden="true">
@@ -240,15 +240,15 @@
                 <p id="bookmarkOrderHint" class="bookmark-order-hint">Drag to arrange</p>
               </div>
             </div>
-            <div id="bookmarkGrid" class="rack" aria-live="polite"></div>
+            <div id="bookmarkGrid" class="rack"></div>
 
             <div class="toggle-wrap">
               <button id="toggleBtn" class="btn ghost" type="button" hidden>Show more</button>
             </div>
 
             <div class="meta-row console-footer">
-              <p id="helperText" class="helper"></p>
-              <p id="bookmarkCount" class="count"></p>
+              <p id="helperText" class="helper" aria-live="polite"></p>
+              <p id="bookmarkCount" class="count" aria-live="polite"></p>
             </div>
           </section>
         </section>
@@ -276,7 +276,7 @@
                 <button id="refreshTabsBtn" class="mini-btn" type="button">Refresh</button>
               </div>
             </div>
-            <div id="tabsList" class="tabs-list" aria-live="polite"></div>
+            <div id="tabsList" class="tabs-list"></div>
             <div class="toggle-wrap">
               <button id="tabsToggleBtn" class="btn ghost" type="button" hidden>Show more</button>
             </div>
@@ -577,12 +577,13 @@
 
   <p id="footerNote" class="footer-note" data-theme-copy="footerNotice">Live bookmark access requires extension new-tab context with bookmarks permission.</p>
 
-  <script src="js/app-core.js?v=20260809.9"></script>
-  <script src="js/app-status.js?v=20260809.2"></script>
-  <script src="js/app-tabs.js?v=20260723.10"></script>
-  <script src="js/app-bookmarks.js?v=20260730.5"></script>
-  <script src="js/app-tour.js?v=20260809.20"></script>
-  <script src="js/app-command-palette.js?v=20260809.6"></script>
-  <script src="js/app-init.js?v=20260809.15"></script>
+  <script src="js/site-icons.js?v=20261228.1"></script>
+  <script src="js/app-core.js?v=20261228.1"></script>
+  <script src="js/app-status.js?v=20261228.1"></script>
+  <script src="js/app-tabs.js?v=20261228.1"></script>
+  <script src="js/app-bookmarks.js?v=20261228.1"></script>
+  <script src="js/app-tour.js?v=20261228.1"></script>
+  <script src="js/app-command-palette.js?v=20261228.1"></script>
+  <script src="js/app-init.js?v=20261228.1"></script>
 </body>
 </html>

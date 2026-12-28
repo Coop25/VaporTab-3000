@@ -1,12 +1,17 @@
 // Status sources, configurable incident watch, and status-related modals
 function setBookmarkNoticeMode(mode) {
+  const previousMode = state.bookmarkNoticeMode;
+  state.bookmarkNoticeMode = mode;
   if (!footerNote) {
     return;
   }
 
   if (mode === 'ok') {
     footerNote.hidden = true;
-    helperText.textContent = '';
+    // Keep action messages such as "Created stack" through routine reloads.
+    if (previousMode !== 'ok') {
+      helperText.textContent = '';
+    }
     return;
   }
 
@@ -22,8 +27,9 @@ function setBookmarkNoticeMode(mode) {
 
 function readStatusSources() {
   try {
-    const parsed = JSON.parse(readPersistentStorage(STORAGE_KEYS.statusSources) || '[]');
-    if (!Array.isArray(parsed) || !parsed.length) {
+    // Nothing saved means first run; a saved empty list means the user removed them all.
+    const parsed = JSON.parse(readPersistentStorage(STORAGE_KEYS.statusSources) || 'null');
+    if (!Array.isArray(parsed)) {
       return DEFAULT_STATUS_SOURCES
         .map((item) => normalizeStatusSource(item.name, item.url))
         .filter(Boolean);
@@ -133,6 +139,9 @@ function normalizeStatusSource(nameInput, urlInput) {
 
   try {
     const parsed = new URL(resolvedUrl);
+    if (!/^https?:$/.test(parsed.protocol)) {
+      return null;
+    }
     const cleanName = String(nameInput || '').trim() || parsed.hostname.replace(/^www\./, '');
     return {
       id: `${cleanName.toLowerCase()}::${parsed.hostname.toLowerCase()}`,
@@ -166,6 +175,10 @@ function getStatusTone(indicator) {
     return 'down';
   }
   return 'warn';
+}
+
+function getStatusBadgeText(tone) {
+  return tone === 'ok' ? 'LIVE' : tone === 'down' ? 'ALERT' : 'WARN';
 }
 
 function fullDaysBetween(start, end) {
@@ -210,7 +223,11 @@ async function fetchStatus(source) {
   const startedAt = Date.now();
 
   try {
-    const res = await fetch(endpoint, { cache: 'no-store' });
+    const res = await fetch(endpoint, {
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS)
+    });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -348,7 +365,7 @@ function renderStatusList() {
 
     const badge = document.createElement('span');
     badge.className = `status-badge ${status ? status.tone : 'warn'}`;
-    badge.textContent = status ? (status.ok ? 'LIVE' : 'ERR') : '...';
+    badge.textContent = status ? (status.ok ? getStatusBadgeText(status.tone) : 'ERR') : '...';
 
     top.appendChild(name);
     top.appendChild(badge);
@@ -503,6 +520,8 @@ function updateStatusPulse() {
 
   let live = 0;
   let down = 0;
+  let degraded = 0;
+  let unreachable = 0;
   let pending = 0;
 
   for (const source of state.statusSources) {
@@ -511,10 +530,14 @@ function updateStatusPulse() {
       pending += 1;
       continue;
     }
-    if (status.ok) {
-      live += 1;
-    } else {
+    if (!status.ok) {
+      unreachable += 1;
+    } else if (status.tone === 'down') {
       down += 1;
+    } else if (status.tone === 'warn') {
+      degraded += 1;
+    } else {
+      live += 1;
     }
   }
 
@@ -523,6 +546,18 @@ function updateStatusPulse() {
   if (down > 0) {
     statusPulse.classList.add('down');
     statusPulseText.textContent = `NET STATUS: ${down} DOWN / ${total}`;
+    return;
+  }
+
+  if (unreachable > 0) {
+    statusPulse.classList.add('down');
+    statusPulseText.textContent = `NET STATUS: ${unreachable} UNREACHABLE / ${total}`;
+    return;
+  }
+
+  if (degraded > 0) {
+    statusPulse.classList.add('warn');
+    statusPulseText.textContent = `NET STATUS: ${degraded} DEGRADED / ${total}`;
     return;
   }
 
@@ -621,7 +656,8 @@ async function refreshGitHubIncidentCard() {
   try {
     const requestOptions = {
       cache: 'no-store',
-      credentials: 'omit'
+      credentials: 'omit',
+      signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS)
     };
     const [statusRes, incidentsRes] = await Promise.all([
       fetch(getFreshApiUrl(getStatusApiUrl(source.url), startedAt), requestOptions),
@@ -654,7 +690,7 @@ async function refreshGitHubIncidentCard() {
     const latestStartedAt = latestIncident?.started_at || latestIncident?.created_at || null;
     const latestEnd = latestResolvedAt || latestStartedAt;
     const incidentIsResolved = Boolean(latestResolvedAt);
-    const currentStreakDays = incidentsAvailable
+    const currentStreakDays = incidentsAvailable && latestIncident
       ? (incidentIsResolved && latestEnd ? fullDaysBetween(latestEnd, startedAt) : 0)
       : '--';
     const statusDescription = statusData?.status?.description || 'Unknown';
@@ -694,7 +730,7 @@ async function refreshGitHubIncidentCard() {
     state.githubIncident = {
       sourceId: source.id,
       tone,
-      badgeText: tone === 'ok' ? 'LIVE' : tone === 'down' ? 'ALERT' : 'WARN',
+      badgeText: getStatusBadgeText(tone),
       currentStreakDays,
       rangeLabel: !incidentsAvailable
         ? `${source.name} incident history unavailable`
@@ -704,7 +740,7 @@ async function refreshGitHubIncidentCard() {
       summary: incidentsAvailable
         ? `${statusDescription}. Last incident: ${lastIncidentName}.`
         : `${statusDescription}. Incident history is not exposed by this status page.`,
-      highScoreLabel: incidentsAvailable
+      highScoreLabel: incidentsAvailable && latestIncident
         ? `High score this year: ${highScore} day${highScore === 1 ? '' : 's'}`
         : 'High score this year: --',
       checkedAt: startedAt,
@@ -741,9 +777,11 @@ async function refreshOperationsSidebar() {
 
 async function refreshStatuses() {
   if (state.statusIsRefreshing) {
+    state.statusRefreshQueued = true;
     return;
   }
 
+  state.statusRefreshQueued = false;
   state.statusIsRefreshing = true;
   setRefreshUi(true);
 
@@ -772,11 +810,30 @@ async function refreshStatuses() {
     state.statusIsRefreshing = false;
     setRefreshUi(false);
   }
+
+  // A source added or edited mid-refresh was not part of the batch above.
+  if (state.statusRefreshQueued) {
+    await refreshStatuses();
+  }
+}
+
+function refreshOperationsIfDue() {
+  if (
+    document.hidden ||
+    state.statusIsRefreshing ||
+    state.draggedStatusId ||
+    Date.now() < state.statusNextRefreshAt
+  ) {
+    return;
+  }
+  refreshOperationsSidebar();
 }
 
 function addStatusSourceFromInputs() {
   const source = normalizeStatusSource(statusNameInput.value, statusUrlInput.value);
   if (!source) {
+    statusUrlInput.setCustomValidity('Enter a valid http or https status page URL.');
+    statusUrlInput.reportValidity();
     statusUrlInput.focus();
     return;
   }
@@ -811,6 +868,10 @@ function addStatusSourceFromInputs() {
   } else if (duplicateIndex < 0) {
     state.statusSources.push(source);
     saveStatusSources();
+    if (!getWatchSource()) {
+      ensureWatchSourceSelection();
+      watchSourceChanged = true;
+    }
   }
 
   statusNameInput.value = '';
@@ -835,6 +896,7 @@ function openStatusModal(sourceId = '') {
   statusUrlInput.setCustomValidity('');
   statusModalTitle.textContent = source ? 'Edit Status Source' : 'Add Status Source';
   addStatusBtn.textContent = source ? 'Save Changes' : 'Add Source';
+  rememberDialogOpener();
   statusModal.hidden = false;
   (source ? statusNameInput : statusUrlInput).focus();
 }
@@ -844,6 +906,7 @@ function closeStatusModal() {
     return;
   }
   statusModal.hidden = true;
+  restoreDialogFocus();
   state.editingStatusId = '';
   statusNameInput.value = '';
   statusUrlInput.value = '';

@@ -1,4 +1,8 @@
 // Bookmark loading, stacked bookmarks, duplicate matching, and launch flows
+function getStackMetricKey(metricPrefix, name) {
+  return `${metricPrefix}${name.toLowerCase()}`;
+}
+
 function flattenBookmarkTree(nodes, folderTrail = []) {
   const out = [];
 
@@ -11,6 +15,7 @@ function flattenBookmarkTree(nodes, folderTrail = []) {
       const launchItems = collectBookmarkUrls(node.children);
       if (launchItems.length) {
         const cleanName = stripStackFolderPrefix(node.title);
+        const metricPrefix = `stack::${(folderTrail.join('/') || 'root').toLowerCase()}::`;
         out.push({
           type: 'stack',
           folderId: node.id || '',
@@ -22,13 +27,17 @@ function flattenBookmarkTree(nodes, folderTrail = []) {
           launchItems,
           stackCount: launchItems.length,
           searchText: launchItems.map((item) => `${item.name} ${item.url}`).join(' '),
-          metricKey: `stack::${(folderTrail.join('/') || 'root').toLowerCase()}::${cleanName.toLowerCase()}`
+          metricPrefix,
+          metricKey: getStackMetricKey(metricPrefix, cleanName)
         });
       }
       continue;
     }
 
     if (node.url) {
+      if (!isBookmarkPageNode(node)) {
+        continue;
+      }
       out.push({
         type: 'bookmark',
         id: node.id || '',
@@ -79,16 +88,48 @@ async function fetchBrowserBookmarks() {
   throw new Error('No browser bookmarks API found in this context.');
 }
 
+// Only Firefox needs these; see js/firefox-icon-saver.js.
+async function loadSiteIcons(bookmarks) {
+  if (location.protocol !== 'moz-extension:' || !persistentStorageArea) {
+    return;
+  }
+
+  try {
+    const keys = Array.from(new Set(bookmarks.flatMap((bookmark) => getSiteIconKeys(bookmark.url))));
+    const stored = await extensionStorageGet(persistentStorageArea, keys);
+    state.siteIcons = new Map(Object.entries(stored).map(([key, entry]) => [key, entry?.icon]));
+  } catch (error) {
+    console.error('Unable to load saved site icons', error);
+  }
+}
+
+function setupSiteIconListener() {
+  if (location.protocol !== 'moz-extension:') {
+    return;
+  }
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === 'local' && Object.keys(changes).some((key) => key.startsWith(SITE_ICON_PREFIX))) {
+      scheduleBookmarksReload();
+    }
+  });
+}
+
 async function loadBookmarks() {
   try {
     const result = await fetchBrowserBookmarks();
+    await loadSiteIcons(result.items);
     state.allBookmarks = dedupeBookmarks(result.items);
+    state.bookmarksAreFallback = false;
+    if (!getTags().includes(state.activeTag)) {
+      state.activeTag = 'all';
+    }
     syncBookmarkOrder();
     state.sourceLabel = `Live bookmarks via ${result.source}`;
     setBookmarkNoticeMode('ok');
   } catch {
+    // Leave the saved order alone: it belongs to the real bookmarks.
     state.allBookmarks = FALLBACK_BOOKMARKS.slice();
-    syncBookmarkOrder();
+    state.bookmarksAreFallback = true;
     state.sourceLabel = 'Fallback sample bookmarks';
     const hasPermission = await hasBookmarksPermission();
     setBookmarkNoticeMode(hasPermission ? 'fallback-with-permission' : 'permission-needed');
@@ -156,6 +197,10 @@ function dedupeBookmarks(items) {
     }
     if (!map.has(key)) {
       map.set(key, item);
+    } else if (item.type === 'stack') {
+      // Two stacks can share a name and folder, so tell the later ones apart by id.
+      const uniqueKey = `${key}::${item.folderId}`;
+      map.set(uniqueKey, { ...item, metricKey: uniqueKey });
     }
   }
   return Array.from(map.values());
@@ -166,6 +211,10 @@ function getBookmarkMetricKey(bookmark) {
 }
 
 function syncBookmarkOrder() {
+  if (state.bookmarksAreFallback) {
+    return;
+  }
+
   const availableKeys = state.allBookmarks.map(getBookmarkMetricKey).filter(Boolean);
   const availableSet = new Set(availableKeys);
   const nextOrder = state.bookmarkOrder.filter((key) => availableSet.has(key));
@@ -505,16 +554,18 @@ function openStackModal(stack = null) {
   stackNameInput.value = state.editingStack?.name || '';
   stackBookmarkSearch.value = '';
   stackModalTitle.textContent = state.editingStack ? 'Edit Tab Stack' : 'Create Tab Stack';
+  rememberDialogOpener();
   stackModal.hidden = false;
   renderStackModal();
   stackNameInput.focus();
 }
 
 function closeStackModal() {
-  if (!stackModal) {
+  if (!stackModal || state.stackIsSaving) {
     return;
   }
   stackModal.hidden = true;
+  restoreDialogFocus();
   state.stackDraft.clear();
   state.stackIsSaving = false;
   state.draggedStackKey = '';
@@ -602,6 +653,28 @@ async function removeBrowserBookmark(id) {
   throw new Error('Bookmark removal is unavailable in this context.');
 }
 
+// Stack click counts and positions are keyed by name, so carry them over on rename.
+function transferStackMetrics(stack, cleanName) {
+  const oldKey = stack.metricKey;
+  let newKey = getStackMetricKey(stack.metricPrefix, cleanName);
+  if (newKey === oldKey) {
+    return;
+  }
+  if (state.allBookmarks.some((bookmark) => bookmark.metricKey === newKey)) {
+    newKey = `${newKey}::${stack.folderId}`;
+  }
+
+  if (state.clicks[oldKey]) {
+    state.clicks[newKey] = state.clicks[oldKey];
+    delete state.clicks[oldKey];
+    saveClicks();
+  }
+  state.bookmarkOrder = state.bookmarkOrder
+    .filter((key) => key !== newKey)
+    .map((key) => (key === oldKey ? newKey : key));
+  saveBookmarkOrder();
+}
+
 async function updateStackFromDraft(cleanName, selected) {
   const stack = state.editingStack;
   if (!stack?.folderId) {
@@ -609,6 +682,7 @@ async function updateStackFromDraft(cleanName, selected) {
   }
 
   await updateBrowserBookmark(stack.folderId, { title: `[stack] ${cleanName}` });
+  transferStackMetrics(stack, cleanName);
 
   const retainedIds = new Set(
     selected.map((bookmark) => bookmark.stackChildId).filter(Boolean)
@@ -678,12 +752,22 @@ async function createStackFromDraft() {
       }
 
       const folder = await createBrowserBookmark(folderDetails);
-      for (const bookmark of selected) {
-        await createBrowserBookmark({
-          parentId: folder.id,
-          title: bookmark.name,
-          url: bookmark.url
-        });
+      const createdIds = [];
+      try {
+        for (const bookmark of selected) {
+          const created = await createBrowserBookmark({
+            parentId: folder.id,
+            title: bookmark.name,
+            url: bookmark.url
+          });
+          createdIds.push(created.id);
+        }
+      } catch (error) {
+        // Do not leave a half-built stack behind.
+        for (const id of [...createdIds, folder.id]) {
+          await removeBrowserBookmark(id).catch(() => {});
+        }
+        throw error;
       }
     }
 
@@ -694,6 +778,7 @@ async function createStackFromDraft() {
     state.editingStack = null;
     state.stackEditSourceItems = [];
     stackModal.hidden = true;
+    restoreDialogFocus();
     await loadBookmarks();
     helperText.textContent = wasEditing
       ? `Updated "${cleanName}" with ${selected.length} bookmarks.`
@@ -961,12 +1046,18 @@ function renderBookmarks() {
     link.appendChild(foot);
 
     link.addEventListener('click', async (event) => {
-      event.preventDefault();
       if (Date.now() < state.suppressBookmarkClickUntil) {
+        event.preventDefault();
         return;
       }
       state.clicks[metricKey] = getBookmarkClicks(metricKey) + 1;
       saveClicks();
+      if (bookmark.type !== 'stack' && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+        // Let the browser open its usual new tab or window for this link.
+        setTimeout(renderBookmarks, 0);
+        return;
+      }
+      event.preventDefault();
       renderBookmarks();
       if (bookmark.type === 'stack') {
         await launchStackBookmark(bookmark);
@@ -1036,7 +1127,7 @@ function renderBookmarks() {
 }
 
 function handleSearchSubmit(event) {
-  if (event.key !== 'Enter') {
+  if (event.key !== 'Enter' || event.isComposing) {
     return;
   }
 
@@ -1062,11 +1153,12 @@ function resolveAddressInput(rawValue) {
     return '';
   }
 
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+  // Only explicit schemes count: "localhost:3000" is a host and "note: milk" is a search.
+  if (/^([a-z][a-z0-9+.-]*:\/\/|(about|mailto|tel|data|blob|view-source|javascript):)/i.test(value)) {
     try {
       return new URL(value).toString();
     } catch {
-      return value;
+      return '';
     }
   }
 
@@ -1091,40 +1183,32 @@ function resolveAddressInput(rawValue) {
   }
 }
 
-function navigateCurrentTab(url) {
+function isWebUrl(url) {
+  return /^https?:/i.test(String(url || ''));
+}
+
+// Browsers refuse to let extensions open some addresses: about: and file: pages
+// in Firefox, for example, and javascript: bookmarklets everywhere.
+function reportBlockedUrl(url) {
+  const label = String(url || '').slice(0, 60);
+  helperText.textContent = `Your browser does not let extensions open "${label}". Open it from the address bar or bookmarks menu.`;
+}
+
+async function navigateCurrentTab(url) {
   const tabsApi = getTabsApi();
 
-  if (tabsApi && tabsApi.getCurrent && tabsApi.update) {
-    if (typeof chrome !== 'undefined') {
-      chrome.tabs.getCurrent((currentTab) => {
-        if (chrome.runtime && chrome.runtime.lastError) {
-          window.location.href = url;
-          return;
-        }
-
-        if (currentTab && Number.isInteger(currentTab.id)) {
-          chrome.tabs.update(currentTab.id, { url });
-          return;
-        }
-
-        window.location.href = url;
-      });
-      return;
-    }
-
-    if (typeof browser !== 'undefined') {
-      browser.tabs.getCurrent()
-        .then((currentTab) => {
-          if (currentTab && Number.isInteger(currentTab.id)) {
-            return browser.tabs.update(currentTab.id, { url });
-          }
-          window.location.href = url;
-          return null;
-        })
-        .catch(() => {
-          window.location.href = url;
-        });
-      return;
+  if (tabsApi?.getCurrent && tabsApi.update) {
+    try {
+      const currentTab = await tabsApi.getCurrent();
+      if (Number.isInteger(currentTab?.id)) {
+        await tabsApi.update(currentTab.id, { url });
+        return;
+      }
+    } catch {
+      if (!isWebUrl(url)) {
+        reportBlockedUrl(url);
+        return;
+      }
     }
   }
 
@@ -1134,38 +1218,21 @@ function navigateCurrentTab(url) {
 async function openNewTab(url, active = false, options = {}) {
   const tabsApi = getTabsApi();
   if (!tabsApi || !tabsApi.create) {
-    window.open(url, active ? '_blank' : '_blank', 'noopener,noreferrer');
+    window.open(url, '_blank', 'noopener,noreferrer');
     return null;
   }
 
   const createOptions = { url, active };
-  if (Number.isInteger(options.index)) {
-    createOptions.index = options.index;
-  }
   if (Number.isInteger(options.windowId)) {
     createOptions.windowId = options.windowId;
   }
-  if (Number.isInteger(options.openerTabId)) {
-    createOptions.openerTabId = options.openerTabId;
-  }
 
-  if (typeof chrome !== 'undefined') {
-    return new Promise((resolve) => {
-      tabsApi.create(createOptions, (tab) => {
-        resolve(tab || null);
-      });
-    });
+  try {
+    return (await tabsApi.create(createOptions)) || null;
+  } catch {
+    reportBlockedUrl(url);
+    return null;
   }
-
-  if (typeof browser !== 'undefined') {
-    return tabsApi.create(createOptions).catch(() => {
-      window.open(url, active ? '_blank' : '_blank', 'noopener,noreferrer');
-      return null;
-    });
-  }
-
-  window.open(url, active ? '_blank' : '_blank', 'noopener,noreferrer');
-  return null;
 }
 
 async function openBookmarkTarget(url, options = {}) {
@@ -1184,7 +1251,7 @@ async function launchStackBookmark(bookmark) {
   try {
     const launchItems = Array.isArray(bookmark?.launchItems) ? bookmark.launchItems.filter((item) => item?.url) : [];
     const baselineTabs = await queryTabs({}).catch(() => []);
-    const anchor = await getCurrentTabInfo().catch(() => null);
+    let anchor = await getCurrentTabInfo().catch(() => null);
     let placedCount = 0;
     logStackTabDebug('launch-start', {
       bookmark: bookmark?.name || '',
@@ -1206,6 +1273,8 @@ async function launchStackBookmark(bookmark) {
     }
 
     for (let index = 0; index < launchItems.length - 1; index += 1) {
+      // Reusing a tab from the left of this page shifts the page's own index.
+      anchor = (await getCurrentTabInfo().catch(() => null)) || anchor;
       logStackTabDebug('launch-step-start', {
         step: index,
         url: launchItems[index].url,

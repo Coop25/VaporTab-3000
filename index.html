@@ -261,7 +261,7 @@
   <main>
     <p class="eyebrow">Privacy Policy</p>
     <h1>Your data stays yours.</h1>
-    <p class="updated">Last updated: <time datetime="2026-07-31">July 31, 2026</time></p>
+    <p class="updated">Last updated: <time datetime="2026-12-28">December 28, 2026</time></p>
 
     <p class="summary">
       VaporTab 3000 does not operate user accounts, collect analytics, serve advertisements,
@@ -294,6 +294,7 @@
         <li>Bookmark click counts, layout, ordering, and fixed-order preference</li>
         <li>Panel visibility and interface preferences</li>
         <li>Recent tab activity used to label open tabs</li>
+        <li>Firefox only: site icons for pages you have bookmarked, copied from your open tabs and removed when the bookmark is deleted. Private windows are skipped.</li>
         <li>Status services that you add to the Net Ops panel and your selected Watch source</li>
       </ul>
       <p>
@@ -329,8 +330,10 @@
         </li>
         <li>
           <strong>Google favicon service</strong>
-          When a browser-cached icon is unavailable, the extension may send the relevant
-          bookmark or tab URL to Google's favicon service to retrieve an icon.
+          When a browser-cached icon is unavailable, the extension may send the
+          address of a bookmarked public site (such as https://example.com, never the full page
+          URL) to Google's favicon service to retrieve an icon. Open tabs, local network
+          addresses, and browser pages are never sent.
         </li>
         <li>
           <strong>User-requested navigation</strong>

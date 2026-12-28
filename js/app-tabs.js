@@ -5,7 +5,8 @@ function normalizeTabEntry(tab) {
   const windowId = Number(tab?.windowId) || 0;
   const id = Number(tab?.id) || 0;
   const activityKey = `${windowId}:${id}`;
-  const lastActiveAt = Number(state.tabActivity[activityKey] || 0);
+  // The browser's own record also covers time when no VaporTab page was open.
+  const lastActiveAt = Number(tab?.lastAccessed || state.tabActivity[activityKey] || 0);
   return {
     id,
     windowId,
@@ -139,7 +140,8 @@ async function moveBrowserTab(tabId, index, windowId) {
           if (chrome.runtime && chrome.runtime.lastError) {
             reject(new Error(chrome.runtime.lastError.message));
           } else {
-            resolve(tab || null);
+            // Firefox returns a list even when a single tab was moved.
+            resolve((Array.isArray(tab) ? tab[0] : tab) || null);
           }
         });
       });
@@ -147,7 +149,8 @@ async function moveBrowserTab(tabId, index, windowId) {
 
     if (typeof browser !== 'undefined') {
       logStackTabDebug('move-request', { tabId, moveOptions: Number.isInteger(windowId) ? { windowId, index } : { index } });
-      return await tabsApi.move(tabId, { windowId, index });
+      const moved = await tabsApi.move(tabId, Number.isInteger(windowId) ? { windowId, index } : { index });
+      return (Array.isArray(moved) ? moved[0] : moved) || null;
     }
   } catch (error) {
     logStackTabDebug('move-error', {
@@ -174,7 +177,7 @@ async function moveExistingTabToCurrentWindow(matchTab, options = {}) {
   const sourceWindowId = Number(matchTab?.windowId) || 0;
   const closeCurrent = options.closeCurrent === true;
   const activateMoved = options.activateMoved !== false;
-  const targetIndex = Number.isInteger(options.targetIndex) ? options.targetIndex : currentIndex + 1;
+  let targetIndex = Number.isInteger(options.targetIndex) ? options.targetIndex : currentIndex + 1;
 
   if (currentId && currentId === matchTab.id) {
     if (closeCurrent) {
@@ -192,8 +195,16 @@ async function moveExistingTabToCurrentWindow(matchTab, options = {}) {
     if (sourceTabCount > 1 && sourceTab?.active) {
       const nextSourceTab = sourceList.find((tab) => Number(tab?.id) !== matchTab.id) || null;
       if (nextSourceTab) {
-        await focusBrowserTab(Number(nextSourceTab.id) || 0, sourceWindowId);
+        // No window id: pick its next tab without pulling that window forward.
+        await focusBrowserTab(Number(nextSourceTab.id) || 0);
       }
+    }
+  } else if (sourceWindowId && sourceWindowId === currentWindowId) {
+    const windowTabs = await queryTabs({ windowId: sourceWindowId }).catch(() => []);
+    const sourceTab = (Array.isArray(windowTabs) ? windowTabs : []).find((tab) => Number(tab?.id) === matchTab.id);
+    if (Number.isInteger(sourceTab?.index) && sourceTab.index < targetIndex) {
+      // Taking a tab out from the left shifts everything after it by one.
+      targetIndex -= 1;
     }
   }
 
@@ -201,7 +212,7 @@ async function moveExistingTabToCurrentWindow(matchTab, options = {}) {
   const resolvedTab = movedTab || matchTab;
 
   if (activateMoved) {
-    await focusBrowserTab(resolvedTab.id, currentWindowId || Number(resolvedTab.windowId) || 0);
+    await focusBrowserTab(resolvedTab.id, Number(resolvedTab.windowId) || currentWindowId);
   }
 
   if (closeCurrent && currentId) {
@@ -233,7 +244,7 @@ function renderTabsSummary() {
 
   const windowCount = new Set(state.tabs.map((tab) => tab.windowId)).size;
   const audibleCount = state.tabs.filter((tab) => tab.audible).length;
-  tabsSummary.textContent = `${tabCount} tabs across ${windowCount} windows | ${audibleCount > 0 ? `${audibleCount} playing audio` : 'silent'}`;
+  tabsSummary.textContent = `${tabCount} tab${tabCount === 1 ? '' : 's'} across ${windowCount} window${windowCount === 1 ? '' : 's'} | ${audibleCount > 0 ? `${audibleCount} playing audio` : 'silent'}`;
 }
 
 function formatRelativeAge(timestamp, isActive) {
@@ -308,19 +319,18 @@ function renderTabsList() {
   if (tabsHelperText) {
     const audibleCount = items.filter((tab) => tab.audible).length;
     tabsHelperText.textContent = audibleCount > 0
-      ? `${audibleCount} tabs are currently playing audio.`
+      ? `${audibleCount} tab${audibleCount === 1 ? ' is' : 's are'} currently playing audio.`
       : 'Click any tab card to jump to it.';
   }
 
   for (const tab of visibleItems) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'tab-item';
+    const item = document.createElement('div');
+    item.className = 'tab-item';
     if (tab.active) {
-      button.classList.add('is-active');
+      item.classList.add('is-active');
     }
     if (tab.audible) {
-      button.classList.add('is-audible');
+      item.classList.add('is-audible');
     }
 
     const top = document.createElement('div');
@@ -337,7 +347,7 @@ function renderTabsList() {
     fallback.textContent = getMonogram({ url: tab.url, name: tab.title });
     setupCachedIcon(favicon, fallback, [
       tab.favIconUrl,
-      ...getFaviconUrls(tab.url)
+      ...getFaviconUrls(tab.url, { allowRemote: false })
     ]);
 
     const name = document.createElement('p');
@@ -385,7 +395,6 @@ function renderTabsList() {
     const line = document.createElement('p');
     line.className = 'tab-url';
     line.textContent = tab.url || 'Internal browser page';
-    line.title = tab.url || 'Internal browser page';
 
     const meta = document.createElement('div');
     meta.className = 'tab-meta';
@@ -401,13 +410,21 @@ function renderTabsList() {
     meta.appendChild(host);
     meta.appendChild(activeAge);
 
-    button.appendChild(top);
-    button.appendChild(line);
-    button.appendChild(meta);
-    button.addEventListener('click', () => {
+    // Covers the card so all of it is clickable without nesting the close button.
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'tab-jump';
+    jumpBtn.title = tab.url || 'Internal browser page';
+    jumpBtn.setAttribute('aria-label', `Switch to ${tab.title}`);
+    jumpBtn.addEventListener('click', () => {
       focusBrowserTab(tab.id, tab.windowId);
     });
-    tabsList.appendChild(button);
+
+    item.appendChild(jumpBtn);
+    item.appendChild(top);
+    item.appendChild(line);
+    item.appendChild(meta);
+    tabsList.appendChild(item);
   }
 
   if (tabsToggleBtn) {

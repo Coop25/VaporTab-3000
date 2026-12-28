@@ -9,7 +9,7 @@ A custom Chromium new-tab page with a retro terminal look, live bookmarks, cross
 - Replaces the browser new-tab page through `chrome_url_overrides`
 - Shows live browser bookmarks with folder filters and click heat/ranking
 - Locks bookmark positions by default, with drag-and-drop custom ordering and an optional click-count sort
-- Uses browser-provided icons first and Google favicon lookup as a fallback when the browser cache is unavailable
+- Uses browser-provided icons first, with a Google favicon lookup as a fallback for bookmarks on public sites (only the site's origin is sent)
 - Supports stacked bookmarks for launch groups
 - Shows open tabs across browser windows and lets you jump to or close them
 - Includes a configurable incident Watch card driven by sources in the Net Ops sidebar
@@ -34,7 +34,7 @@ A custom Chromium new-tab page with a retro terminal look, live bookmarks, cross
 
 ## Requirements
 
-- A Chromium browser or Firefox version that supports Manifest V3 extensions
+- Chrome or another Chromium browser, version 111 or newer, or Firefox 140 or newer
 - Permissions used by this extension:
   - `bookmarks`
   - `tabs`
@@ -45,16 +45,28 @@ A custom Chromium new-tab page with a retro terminal look, live bookmarks, cross
 
 There is no build step.
 
+Chrome and other Chromium browsers:
+
 1. Open the browser extensions page.
 2. Enable developer mode.
 3. Choose `Load unpacked`.
 4. Select the repository folder containing `manifest.json`.
 5. Open a new tab.
 
+Firefox:
+
+1. Build the packages (see [Packaging](#packaging)).
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Choose `Load Temporary Add-on...` and select the Firefox ZIP in
+   `web-ext-artifacts/`. Loading `manifest.json` directly also works, but
+   leaves out the background script that saves site icons.
+4. Open a new tab. Firefox removes temporary add-ons when it closes.
+
 Firefox, Chrome, Chromium, and Vivaldi use the same [new-tab.html](new-tab.html)
 and runtime code. The packaging script makes a browser-specific manifest:
-Chrome keeps its `favicon` permission, while Firefox omits that unsupported
-permission and uses the existing remote-icon/monogram fallback.
+Chrome keeps its `favicon` permission. Firefox has no such permission, so its
+package adds a small background script that saves a bookmarked site's icon when
+you visit it. Until then, the remote-icon/monogram fallback is used.
 
 ## Stacked Bookmarks
 
@@ -97,6 +109,8 @@ Current behavior:
 - [styles.css](styles.css): all styling and responsive layout
 - [index.html](index.html): standalone privacy policy for GitHub Pages
 - `icons/`: shared browser and store icons in 16, 32, 48, and 128 pixel sizes
+- [js/site-icons.js](js/site-icons.js): saved-icon lookup shared by the page and the Firefox background script
+- [js/firefox-icon-saver.js](js/firefox-icon-saver.js): Firefox-only background script that saves icons of bookmarked sites
 - [js/app-core.js](js/app-core.js): shared state, DOM references, helpers, calculator, permissions, and browser API access
 - [js/app-status.js](js/app-status.js): status feed logic, configurable incident Watch card, and bookmark match modal logic
 - [js/app-tabs.js](js/app-tabs.js): tab rendering, focusing, closing, and move helpers
