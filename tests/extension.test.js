@@ -361,8 +361,13 @@ test('settings can be exported, imported, and are validated', options, async () 
     assert.equal(await page.evaluate(() => state.theme), 'dark');
   }
 
+  // Not in the backup, so the import has to put it back to its default.
+  assert.equal(JSON.parse(backup).settings.statusSources, undefined);
+  await page.evaluate(() => { state.statusSources = []; saveStatusSources(); });
+  await sleep(200);
   await importText(backup);
   await app.waitForReload(page);
+  assert.ok(await page.evaluate(() => state.statusSources.length) > 0);
   assert.deepEqual(await page.evaluate(() => [state.theme, state.clicks['https://kept.example/']]), ['orbital', 4]);
 });
 

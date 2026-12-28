@@ -109,12 +109,16 @@ async function importSettings(file) {
     for (const [name, value] of Object.entries(settings)) {
       values[STORAGE_KEYS[name]] = value;
     }
+    // A setting missing from the backup was at its default when it was made.
+    const defaultKeys = BACKUP_SETTINGS.filter((name) => !(name in settings)).map((name) => STORAGE_KEYS[name]);
     if (persistentStorageArea) {
       await extensionStorageSet(persistentStorageArea, values);
+      await extensionStorageRemove(persistentStorageArea, defaultKeys);
     } else {
       for (const [key, value] of Object.entries(values)) {
         localStorage.setItem(key, value);
       }
+      defaultKeys.forEach((key) => localStorage.removeItem(key));
     }
     location.reload();
   } catch (error) {
