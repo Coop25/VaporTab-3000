@@ -8,6 +8,8 @@ const { execFileSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '..');
 const FIREFOX_ID = 'vaportab-3000@local';
 const FIREFOX_UUID = '11111111-2222-4333-8444-555555555555';
+// A build machine can need many seconds for the first page after a cold start.
+const PAGE_OPEN_TIMEOUT_MS = 25000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitFor(check, message, timeout = 6000) {
@@ -198,12 +200,12 @@ async function launch(browserName) {
           }
         }
         return null;
-      }, 'VaporTab page did not open');
+      }, 'VaporTab page did not open', PAGE_OPEN_TIMEOUT_MS);
     } else {
       page = await browser.newPage();
       await page.setViewport({ width: 1500, height: 1000 });
       await page.goto(`${baseUrl}/new-tab.html`);
-      await waitFor(() => page.evaluate(isReady), 'VaporTab page did not load');
+      await waitFor(() => page.evaluate(isReady), 'VaporTab page did not load', PAGE_OPEN_TIMEOUT_MS);
     }
     // Firefox lays a new tab out at a tiny size until its window catches up.
     await waitFor(() => page.evaluate(() => window.innerWidth > 1000 && window.innerHeight > 500), 'tab was never sized', 15000);
