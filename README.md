@@ -187,6 +187,10 @@ The check only needs the address to answer. For `https` services with a
 self-signed certificate, open the service in a tab and accept the warning
 first. A service that answers with an error page still counts as up.
 
+Redirects are followed, so a service that redirects to a login page on another
+address shows as down when that other address cannot be reached. Enter an
+address that does not redirect instead.
+
 ### Status sources are blank
 
 The sidebar status cards rely on public status endpoints. Temporary fetch failures should show up in the UI as error states.
