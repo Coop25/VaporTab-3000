@@ -354,7 +354,9 @@ test('settings can be exported, imported, and are validated', options, async () 
 
   const damaged = JSON.parse(backup);
   damaged.settings.clicks = '[1';
-  for (const bad of ['not json', '{"app":"Other"}', JSON.stringify(damaged)]) {
+  const badCount = JSON.parse(backup);
+  badCount.settings.clicks = '{"https://kept.example/":{"toString":0}}';
+  for (const bad of ['not json', '{"app":"Other"}', JSON.stringify(damaged), JSON.stringify(badCount)]) {
     await page.evaluate(() => { settingsMessage.textContent = ''; });
     await importText(bad);
     await waitFor(() => page.evaluate(() => settingsMessage.textContent), 'no error message');

@@ -6,7 +6,8 @@ const BACKUP_SETTINGS = Object.keys(STORAGE_KEYS).filter((name) => name !== 'tab
 const BACKUP_JSON_SHAPES = {
   statusSources: Array.isArray,
   bookmarkOrder: Array.isArray,
-  clicks: (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value),
+  clicks: (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) &&
+    Object.values(value).every((count) => Number.isSafeInteger(count) && count >= 0),
   collapsedShells: (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 };
 
