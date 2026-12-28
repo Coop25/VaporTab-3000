@@ -155,6 +155,18 @@ test('a web search uses the browser search engine', options, async () => {
   assert.deepEqual(calls, [{ text: 'two words', disposition: 'CURRENT_TAB' }]);
 });
 
+test('a failed search is not sent to another engine', options, async () => {
+  const page = await app.openPage();
+  assert.deepEqual(await page.evaluate(async () => {
+    const opened = [];
+    navigateCurrentTab = (url) => opened.push(url);
+    const query = () => Promise.reject(new Error('no engine'));
+    Object.defineProperty(chrome, 'search', { value: { query }, configurable: true });
+    await searchWeb('private words');
+    return [opened, /could not run that search/.test(helperText.textContent)];
+  }), [[], true]);
+});
+
 test('the saved order survives a bookmark API failure', options, async () => {
   const page = await app.openPage();
   const [before, afterFailure] = await page.evaluate(async () => {

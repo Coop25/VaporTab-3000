@@ -1167,12 +1167,14 @@ async function searchWeb(text) {
   if (searchApi?.query) {
     try {
       await searchApi.query({ text, disposition: 'CURRENT_TAB' });
-      return;
     } catch (error) {
-      console.error('Browser search failed; using DuckDuckGo', error);
+      console.error('Browser search failed', error);
+      helperText.textContent = 'Your browser could not run that search. Try it from the address bar.';
     }
+    return;
   }
 
+  // Only reached when the page is opened outside the extension.
   const fallback = new URL('https://duckduckgo.com/');
   fallback.searchParams.set('q', text);
   navigateCurrentTab(fallback.toString());
