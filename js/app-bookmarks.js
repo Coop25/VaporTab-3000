@@ -657,11 +657,12 @@ async function removeBrowserBookmark(id) {
 function transferStackMetrics(stack, cleanName) {
   const oldKey = stack.metricKey;
   let newKey = getStackMetricKey(stack.metricPrefix, cleanName);
+  if (newKey !== oldKey && state.allBookmarks.some((bookmark) => bookmark.metricKey === newKey)) {
+    newKey = `${newKey}::${stack.folderId}`;
+  }
+  // Checked last: a stack that shares its name already has the longer key.
   if (newKey === oldKey) {
     return;
-  }
-  if (state.allBookmarks.some((bookmark) => bookmark.metricKey === newKey)) {
-    newKey = `${newKey}::${stack.folderId}`;
   }
 
   if (state.clicks[oldKey]) {

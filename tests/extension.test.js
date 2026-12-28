@@ -181,6 +181,14 @@ test('stacks: message stays, equal names both show, renaming keeps clicks', opti
   await create(['bm-a', 'bm-d']);
   await sleep(500);
   assert.equal(await page.evaluate(() => state.allBookmarks.filter((item) => item.type === 'stack').length), 2);
+  assert.deepEqual(await page.evaluate(async () => {
+    const stack = state.allBookmarks.filter((item) => item.type === 'stack')[1];
+    state.clicks[stack.metricKey] = 5;
+    openStackModal(stack);
+    await createStackFromDraft();
+    return [getBookmarkClicks(stack.metricKey), state.bookmarkOrder.includes(stack.metricKey)];
+  }), [5, true]);
+  await sleep(500);
   assert.equal(await page.evaluate(async () => {
     const stack = state.allBookmarks.find((item) => item.type === 'stack');
     state.clicks[stack.metricKey] = 7;
