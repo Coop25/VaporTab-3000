@@ -16,7 +16,8 @@ function createSettingsBackup() {
   const settings = {};
   for (const name of BACKUP_SETTINGS) {
     const value = readPersistentStorage(STORAGE_KEYS[name]);
-    if (value !== null && value !== undefined) {
+    // An import stores an empty value for a setting that is at its default.
+    if (value) {
       settings[name] = value;
     }
   }
@@ -116,20 +117,15 @@ async function importSettings(file) {
       return;
     }
 
-    const values = {};
-    for (const [name, value] of Object.entries(settings)) {
-      values[STORAGE_KEYS[name]] = value;
-    }
-    // A setting missing from the backup was at its default when it was made.
-    const defaultKeys = BACKUP_SETTINGS.filter((name) => !(name in settings)).map((name) => STORAGE_KEYS[name]);
+    // A setting missing from the backup was at its default when it was made, and
+    // an empty value reads as the default. One write means all or nothing.
+    const values = Object.fromEntries(BACKUP_SETTINGS.map((name) => [STORAGE_KEYS[name], settings[name] ?? '']));
     if (persistentStorageArea) {
       await extensionStorageSet(persistentStorageArea, values);
-      await extensionStorageRemove(persistentStorageArea, defaultKeys);
     } else {
       for (const [key, value] of Object.entries(values)) {
         localStorage.setItem(key, value);
       }
-      defaultKeys.forEach((key) => localStorage.removeItem(key));
     }
     location.reload();
   } catch (error) {

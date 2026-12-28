@@ -461,9 +461,21 @@ test('settings can be exported, imported, and are validated', options, async () 
   assert.equal(JSON.parse(backup).settings.statusSources, undefined);
   await page.evaluate(() => { state.statusSources = []; saveStatusSources(); });
   await sleep(200);
+  await page.evaluate(() => {
+    settingsMessage.textContent = '';
+    window.realSet = extensionStorageSet;
+    extensionStorageSet = async () => { throw new Error('quota'); };
+  });
+  const beforeFailure = await readAll();
+  await importText(backup);
+  await waitFor(() => page.evaluate(() => settingsMessage.textContent === 'quota'), 'failed import was not reported');
+  assert.deepEqual(await readAll(), beforeFailure);
+  await page.evaluate(() => { extensionStorageSet = window.realSet; });
   await importText(backup + ' '.repeat(6000000));
   await app.waitForReload(page);
   assert.ok(await page.evaluate(() => state.statusSources.length) > 0);
+  // A backup made after an import has to be importable too.
+  assert.ok(await page.evaluate(() => parseSettingsBackup(JSON.stringify(createSettingsBackup())).clicks));
   assert.deepEqual(await page.evaluate(() => [state.theme, state.clicks['https://kept.example/']]), ['orbital', 4]);
 });
 
