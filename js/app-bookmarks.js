@@ -1142,9 +1142,24 @@ function handleSearchSubmit(event) {
     return;
   }
 
-  const q = new URL('https://duckduckgo.com/');
-  q.searchParams.set('q', value);
-  navigateCurrentTab(q.toString());
+  searchWeb(value);
+}
+
+// Uses the search engine chosen in the browser's own settings.
+async function searchWeb(text) {
+  const searchApi = typeof chrome !== 'undefined' ? chrome.search : null;
+  if (searchApi?.query) {
+    try {
+      await searchApi.query({ text, disposition: 'CURRENT_TAB' });
+      return;
+    } catch (error) {
+      console.error('Browser search failed; using DuckDuckGo', error);
+    }
+  }
+
+  const fallback = new URL('https://duckduckgo.com/');
+  fallback.searchParams.set('q', text);
+  navigateCurrentTab(fallback.toString());
 }
 
 function resolveAddressInput(rawValue) {

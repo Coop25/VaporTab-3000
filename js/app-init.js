@@ -72,6 +72,8 @@ if (refreshTabsBtn) {
   });
 }
 if (tabsToggleBtn) {
+  tabSearch.addEventListener('input', renderTabsList);
+  closeDuplicateTabsBtn.addEventListener('click', closeDuplicateTabs);
   tabsToggleBtn.addEventListener('click', () => {
     state.tabsExpanded = !state.tabsExpanded;
     writePersistentStorage(STORAGE_KEYS.tabsExpanded, state.tabsExpanded ? '1' : '0');
@@ -138,6 +140,7 @@ document.addEventListener('click', (event) => {
 });
 
 addStatusBtn.addEventListener('click', addStatusSourceFromInputs);
+statusTypeInput.addEventListener('change', updateStatusTypeHint);
 statusUrlInput.addEventListener('input', () => statusUrlInput.setCustomValidity(''));
 statusUrlInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
@@ -269,7 +272,7 @@ if (calcInput) {
   });
 }
 function keepTabKeyInDialog(event, dialog) {
-  const focusable = Array.from(dialog.querySelectorAll('button, input, [tabindex="0"]'))
+  const focusable = Array.from(dialog.querySelectorAll('button, input, select, [tabindex="0"]'))
     .filter((element) => !element.disabled && element.getClientRects().length > 0);
   if (!focusable.length) {
     return;

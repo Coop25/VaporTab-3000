@@ -18,6 +18,8 @@ function normalizeTabEntry(tab) {
     pinned: Boolean(tab?.pinned),
     title,
     url,
+    incognito: Boolean(tab?.incognito),
+    container: String(tab?.cookieStoreId || ''),
     favIconUrl: String(tab?.favIconUrl || ''),
     host: shortHost(url || 'chrome://newtab'),
     lastActiveAt
@@ -231,6 +233,71 @@ async function activateExistingTabAndCloseCurrent(matchTab) {
   return Boolean(result);
 }
 
+// Tabs that can be closed because another tab shows the same address. Pinned,
+// playing, and on-screen tabs always stay, and so does one copy of each page.
+function findDuplicateTabs(tabs, ownTabId = 0) {
+  const groups = new Map();
+  for (const tab of tabs) {
+    if (!tab.id || !tab.url || tab.url === 'about:blank') {
+      continue;
+    }
+    const key = `${tab.incognito}|${tab.container}|${tab.url}`;
+    groups.set(key, [...(groups.get(key) || []), tab]);
+  }
+
+  const mustStay = (tab) => tab.id === ownTabId || tab.active || tab.pinned || tab.audible;
+  const duplicates = [];
+  for (const group of groups.values()) {
+    const closable = group
+      .filter((tab) => !mustStay(tab))
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+    duplicates.push(...(closable.length === group.length ? closable.slice(1) : closable));
+  }
+  return duplicates;
+}
+
+function resetDuplicateConfirm() {
+  clearTimeout(state.duplicateConfirmTimer);
+  state.duplicateConfirmTimer = null;
+}
+
+function renderDuplicateButton() {
+  if (!closeDuplicateTabsBtn) {
+    return;
+  }
+  const count = findDuplicateTabs(state.tabs).length;
+  closeDuplicateTabsBtn.hidden = count === 0;
+  closeDuplicateTabsBtn.textContent = state.duplicateConfirmTimer
+    ? `Confirm: close ${count}`
+    : `Close ${count} duplicate${count === 1 ? '' : 's'}`;
+}
+
+async function closeDuplicateTabs() {
+  if (!state.duplicateConfirmTimer) {
+    state.duplicateConfirmTimer = setTimeout(() => {
+      resetDuplicateConfirm();
+      renderDuplicateButton();
+    }, 5000);
+    renderDuplicateButton();
+    return;
+  }
+
+  resetDuplicateConfirm();
+  const [tabs, ownTab] = await Promise.all([fetchBrowserTabs(), getCurrentBrowserTab()]);
+  const duplicates = findDuplicateTabs(tabs, Number(ownTab?.id) || 0);
+  await Promise.all(duplicates.map((tab) => closeBrowserTab(tab.id)));
+  await loadTabs();
+  tabsHelperText.textContent = `Closed ${duplicates.length} duplicate tab${duplicates.length === 1 ? '' : 's'}.`;
+}
+
+function filteredTabs() {
+  const words = String(tabSearch?.value || '').toLowerCase().split(/\s+/).filter(Boolean);
+  return state.tabs.filter((tab) => {
+    const text = `${tab.title} ${tab.url}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
 function renderTabsSummary() {
   if (!tabsSummary) {
     return;
@@ -282,6 +349,7 @@ function renderTabsList() {
 
   tabsList.innerHTML = '';
   renderTabsSummary();
+  renderDuplicateButton();
 
   if (!state.tabs.length) {
     if (tabsCount) {
@@ -297,8 +365,8 @@ function renderTabsList() {
     return;
   }
 
-  const items = state.tabs
-    .slice()
+  const isFiltering = Boolean(tabSearch?.value.trim());
+  const items = filteredTabs()
     .sort((a, b) => {
       if (a.active !== b.active) {
         return a.active ? -1 : 1;
@@ -311,7 +379,7 @@ function renderTabsList() {
       }
       return a.index - b.index;
     });
-  const visibleItems = state.tabsExpanded ? items : items.slice(0, VISIBLE_TABS_COLLAPSED);
+  const visibleItems = state.tabsExpanded || isFiltering ? items : items.slice(0, VISIBLE_TABS_COLLAPSED);
 
   if (tabsCount) {
     tabsCount.textContent = `${visibleItems.length}/${items.length} shown`;
@@ -321,6 +389,13 @@ function renderTabsList() {
     tabsHelperText.textContent = audibleCount > 0
       ? `${audibleCount} tab${audibleCount === 1 ? ' is' : 's are'} currently playing audio.`
       : 'Click any tab card to jump to it.';
+  }
+
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'status-empty';
+    empty.textContent = 'No open tabs match this filter.';
+    tabsList.appendChild(empty);
   }
 
   for (const tab of visibleItems) {
@@ -428,7 +503,7 @@ function renderTabsList() {
   }
 
   if (tabsToggleBtn) {
-    if (items.length > VISIBLE_TABS_COLLAPSED) {
+    if (!isFiltering && items.length > VISIBLE_TABS_COLLAPSED) {
       tabsToggleBtn.hidden = false;
       tabsToggleBtn.textContent = state.tabsExpanded ? 'Show fewer' : `Show all (${items.length})`;
     } else {

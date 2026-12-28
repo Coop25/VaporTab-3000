@@ -32,7 +32,7 @@ const TOUR_STEPS = [
   {
     target: '.status-sidebar-block',
     title: 'NET OPS',
-    copy: 'Monitor status pages here. Refresh checks now and Add registers another service. In Edit mode, dotted grips mark draggable source cards: drag the whole card to reorder it. Edit, Watch, and Remove stay together along the bottom.'
+    copy: 'Monitor status pages here. Refresh checks now and Add registers another service, either a public status page or a simple up/down check of your own. In Edit mode, dotted grips mark draggable source cards: drag the whole card to reorder it. Edit, Watch, and Remove stay together along the bottom.'
   },
   {
     target: '.bookmark-terminal .monitor-header',
@@ -42,7 +42,7 @@ const TOUR_STEPS = [
   {
     target: '.bookmark-terminal .input-row',
     title: 'Search and launch',
-    copy: 'Search your bookmarks by name or URL. Pressing Enter opens a typed address or runs a web search, while Reload refreshes the bookmark library.'
+    copy: 'Search your bookmarks by name or URL. Pressing Enter opens a typed address or runs a web search with the search engine set in your browser, while Reload refreshes the bookmark library.'
   },
   {
     target: '#openStackModalBtn',
@@ -97,7 +97,7 @@ const TOUR_STEPS = [
   {
     target: '.tabs-terminal',
     title: 'Active workspaces',
-    copy: 'This panel lists open tabs across browser windows. Select a tab to jump to it, or use its close control to clean it up.'
+    copy: 'This panel lists open tabs across browser windows. Type to filter them, select one to jump to it, or use its close control to clean it up. A button appears when there are duplicates to close.'
   },
   {
     target: '.devtools-terminal',

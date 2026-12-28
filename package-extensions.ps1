@@ -31,6 +31,7 @@ $packageFiles = @(
   'js/app-bookmarks.js'
   'js/app-tour.js'
   'js/app-command-palette.js'
+  'js/app-backup.js'
   'js/app-init.js'
   'icons/icon-16.png'
   'icons/icon-32.png'

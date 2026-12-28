@@ -4512,6 +4512,25 @@ body[data-theme='lcars'] .stack-edit-menu-item {
   transition: border-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
 }
 
+.tab-search {
+  margin-bottom: 10px;
+}
+
+.settings-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.status-type-hint {
+  margin: 0;
+}
+
+select.status-input option {
+  background: #0b0b14;
+  color: #f4f4ff;
+}
+
 .tab-jump {
   position: absolute;
   inset: 0;

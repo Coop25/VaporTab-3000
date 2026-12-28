@@ -36,7 +36,7 @@ function readStatusSources() {
     }
 
     return parsed
-      .map((item) => normalizeStatusSource(item.name, item.url))
+      .map((item) => normalizeStatusSource(item?.name, item?.url, item?.type))
       .filter(Boolean);
   } catch {
     return DEFAULT_STATUS_SOURCES
@@ -49,20 +49,26 @@ function saveStatusSources() {
   writePersistentStorage(STORAGE_KEYS.statusSources, JSON.stringify(state.statusSources));
 }
 
+function isPingSource(source) {
+  return source?.type === 'ping';
+}
+
+// Up/down checks have no incident history, so the Watch card cannot follow them.
 function getWatchSource() {
-  return state.statusSources.find((source) => source.id === state.watchSourceId) || null;
+  return state.statusSources.find((source) => source.id === state.watchSourceId && !isPingSource(source)) || null;
 }
 
 function ensureWatchSourceSelection() {
   let source = getWatchSource();
   if (!source) {
-    source = state.statusSources.find((item) => {
+    const watchable = state.statusSources.filter((item) => !isPingSource(item));
+    source = watchable.find((item) => {
       try {
         return new URL(item.url).hostname.toLowerCase().includes('githubstatus.com');
       } catch {
         return false;
       }
-    }) || state.statusSources[0] || null;
+    }) || watchable[0] || null;
   }
 
   state.watchSourceId = source?.id || '';
@@ -91,7 +97,7 @@ function getStatusHistoryUrl(url) {
 }
 
 function setWatchSource(sourceId) {
-  if (!state.statusSources.some((source) => source.id === sourceId)) {
+  if (!state.statusSources.some((source) => source.id === sourceId && !isPingSource(source))) {
     return;
   }
 
@@ -126,7 +132,7 @@ function clearStatusDropMarkers() {
   }
 }
 
-function normalizeStatusSource(nameInput, urlInput) {
+function normalizeStatusSource(nameInput, urlInput, type = 'status') {
   const urlRaw = String(urlInput || '').trim();
   if (!urlRaw) {
     return null;
@@ -141,6 +147,16 @@ function normalizeStatusSource(nameInput, urlInput) {
     const parsed = new URL(resolvedUrl);
     if (!/^https?:$/.test(parsed.protocol)) {
       return null;
+    }
+    if (type === 'ping') {
+      // The port matters here: one machine often hosts several services.
+      const pingName = String(nameInput || '').trim() || parsed.host;
+      return {
+        id: `ping::${pingName.toLowerCase()}::${parsed.host.toLowerCase()}`,
+        name: pingName,
+        url: parsed.toString(),
+        type: 'ping'
+      };
     }
     const cleanName = String(nameInput || '').trim() || parsed.hostname.replace(/^www\./, '');
     return {
@@ -218,7 +234,43 @@ function getFreshApiUrl(url, requestTime) {
   return parsed.toString();
 }
 
+// Any answer counts as up. The reply itself is unreadable without extra
+// permissions, so a server that responds with an error page still shows as up.
+async function fetchPing(source) {
+  const startedAt = Date.now();
+  try {
+    await fetch(source.url, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS)
+    });
+    return {
+      ok: true,
+      tone: 'ok',
+      description: `Responding (${(Date.now() - startedAt).toLocaleString()} ms)`,
+      checkedAt: startedAt
+    };
+  } catch (error) {
+    const isSecure = source.url.startsWith('https:');
+    return {
+      ok: false,
+      tone: 'down',
+      description: error?.name === 'TimeoutError'
+        ? 'No response in time'
+        : isSecure
+          ? 'No response, or its certificate is not trusted'
+          : 'No response',
+      checkedAt: startedAt
+    };
+  }
+}
+
 async function fetchStatus(source) {
+  if (isPingSource(source)) {
+    return fetchPing(source);
+  }
+
   const endpoint = getStatusApiUrl(source.url);
   const startedAt = Date.now();
 
@@ -348,8 +400,9 @@ function renderStatusList() {
       row.classList.add('is-link');
       row.href = source.url;
       row.rel = 'noreferrer';
-      row.title = `Open ${source.name} status page`;
-      row.setAttribute('aria-label', `Open ${source.name} status page`);
+      const linkLabel = isPingSource(source) ? `Open ${source.name}` : `Open ${source.name} status page`;
+      row.title = linkLabel;
+      row.setAttribute('aria-label', linkLabel);
     }
 
     const dragIndicator = document.createElement('span');
@@ -365,7 +418,7 @@ function renderStatusList() {
 
     const badge = document.createElement('span');
     badge.className = `status-badge ${status ? status.tone : 'warn'}`;
-    badge.textContent = status ? (status.ok ? getStatusBadgeText(status.tone) : 'ERR') : '...';
+    badge.textContent = status ? (status.ok ? getStatusBadgeText(status.tone) : isPingSource(source) ? 'DOWN' : 'ERR') : '...';
 
     top.appendChild(name);
     top.appendChild(badge);
@@ -458,7 +511,9 @@ function renderStatusList() {
       });
 
       controls.appendChild(editBtn);
-      controls.appendChild(watchBtn);
+      if (!isPingSource(source)) {
+        controls.appendChild(watchBtn);
+      }
       controls.appendChild(removeBtn);
 
       row.addEventListener('dragover', (event) => {
@@ -830,9 +885,9 @@ function refreshOperationsIfDue() {
 }
 
 function addStatusSourceFromInputs() {
-  const source = normalizeStatusSource(statusNameInput.value, statusUrlInput.value);
+  const source = normalizeStatusSource(statusNameInput.value, statusUrlInput.value, statusTypeInput.value);
   if (!source) {
-    statusUrlInput.setCustomValidity('Enter a valid http or https status page URL.');
+    statusUrlInput.setCustomValidity('Enter a valid http or https address.');
     statusUrlInput.reportValidity();
     statusUrlInput.focus();
     return;
@@ -859,7 +914,7 @@ function addStatusSourceFromInputs() {
     if (editedWatchSource) {
       watchSourceChanged = true;
       state.watchSourceId = source.id;
-      writePersistentStorage(STORAGE_KEYS.watchSource, source.id);
+      ensureWatchSourceSelection();
       state.githubIncident = null;
       state.githubIncidentRefreshToken += 1;
       state.githubIncidentIsRefreshing = false;
@@ -884,6 +939,14 @@ function addStatusSourceFromInputs() {
   }
 }
 
+function updateStatusTypeHint() {
+  const isPing = statusTypeInput.value === 'ping';
+  statusUrlInput.placeholder = isPing ? 'http://192.168.1.10:8000' : 'status page URL';
+  statusTypeHint.textContent = isPing
+    ? 'Checks that the address answers. For a self-signed certificate, open the site and accept its warning first.'
+    : 'Works with public status pages that use the Statuspage format.';
+}
+
 function openStatusModal(sourceId = '') {
   if (!statusModal) {
     return;
@@ -893,6 +956,8 @@ function openStatusModal(sourceId = '') {
   state.editingStatusId = source?.id || '';
   statusNameInput.value = source?.name || '';
   statusUrlInput.value = source?.url || '';
+  statusTypeInput.value = isPingSource(source) ? 'ping' : 'status';
+  updateStatusTypeHint();
   statusUrlInput.setCustomValidity('');
   statusModalTitle.textContent = source ? 'Edit Status Source' : 'Add Status Source';
   addStatusBtn.textContent = source ? 'Save Changes' : 'Add Source';

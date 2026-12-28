@@ -11,8 +11,11 @@ A custom Chromium new-tab page with a retro terminal look, live bookmarks, cross
 - Locks bookmark positions by default, with drag-and-drop custom ordering and an optional click-count sort
 - Uses browser-provided icons first, with a Google favicon lookup as a fallback for bookmarks on public sites (only the site's origin is sent)
 - Supports stacked bookmarks for launch groups
-- Shows open tabs across browser windows and lets you jump to or close them
+- Shows open tabs across browser windows and lets you filter, jump to, or close them, including one-step duplicate cleanup
+- Searches the web with the browser's own default search engine
+- Exports and imports settings as a file, including between Chrome and Firefox
 - Includes a configurable incident Watch card driven by sources in the Net Ops sidebar
+- Monitors public status pages and simple up/down checks of your own services
 - Includes a small utility panel for Base64, URL encode/decode, SHA-256, and Unix timestamp conversion
 - Includes a `Ctrl+K` command palette for bookmarks, tabs, themes, tools, and page actions
 - Supports theme switching between `LCARS`, `Synthwave`, `Dark Mode`, `Terminal UI`, `Old PC Dark`, `Orbital Command`, and `Green Matrix`
@@ -39,6 +42,7 @@ A custom Chromium new-tab page with a retro terminal look, live bookmarks, cross
   - `bookmarks`
   - `tabs`
   - `storage`
+  - `search`
   - `favicon` (Chrome package only; Firefox does not support this permission)
 
 ## Install / Load
@@ -117,6 +121,7 @@ Current behavior:
 - [js/app-bookmarks.js](js/app-bookmarks.js): bookmark loading, filtering, stacked bookmark launch logic, and address handling
 - [js/app-tour.js](js/app-tour.js): first-run and replayable guided tour
 - [js/app-command-palette.js](js/app-command-palette.js): `Ctrl+K` search and execution across bookmarks, tabs, themes, tools, and page actions
+- [js/app-backup.js](js/app-backup.js): settings export and import
 - [js/app-init.js](js/app-init.js): event listeners and bootstrapping
 
 ## Development Notes
@@ -140,10 +145,31 @@ folder is ignored by Git and is never used as release source material. Upload
 the ZIP whose filename matches the target store; the two manifests are not
 interchangeable.
 
+Every pull request and every push to `master` also builds both packages, runs
+the tests in Chrome and Firefox, and lints the Firefox package. The ZIP files are
+attached to that workflow run for trying a change before release.
+
 When a GitHub Release is published, the `Build release packages` workflow checks
 out that release tag, copies the release tag number into the packaged
 `manifest.json`, runs `task package:force`, and attaches both ZIP files to the
 release automatically. Release tags can be written as `0.4.0` or `v0.4.0`.
+
+## Tests
+
+The tests run the packaged extension in real browsers with temporary profiles.
+Build the packages first, then:
+
+```
+cd tests
+npm ci
+npx puppeteer browsers install chrome
+npx puppeteer browsers install firefox
+npm run test:chrome
+npm run test:firefox
+```
+
+Set `CHROME_PATH` or `FIREFOX_PATH` to use a browser you already have. Google
+Chrome itself may refuse to load test extensions; Chrome for Testing works.
 
 ## Troubleshooting
 
@@ -154,6 +180,12 @@ That usually means the page could not read browser bookmarks in the current cont
 ### Stack launches are behaving strangely
 
 Open DevTools on the new-tab page and look for `stack-debug` console lines. The app logs stack launch state, reuse checks, tab creation, and tab move requests to help debug placement issues.
+
+### An up/down check says a running service is down
+
+The check only needs the address to answer. For `https` services with a
+self-signed certificate, open the service in a tab and accept the warning
+first. A service that answers with an error page still counts as up.
 
 ### Status sources are blank
 

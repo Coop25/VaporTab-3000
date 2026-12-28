@@ -96,6 +96,22 @@ function commandPaletteStaticItems() {
       run: () => openStatusModal()
     },
     {
+      id: 'action-filter-tabs',
+      kind: 'Action',
+      title: 'Filter open tabs',
+      subtitle: 'Find a tab by title or address',
+      keywords: 'search find windows',
+      run: () => commandPaletteOpenPanel('tabs', '#tabSearch')
+    },
+    {
+      id: 'action-export-settings',
+      kind: 'Action',
+      title: 'Export settings',
+      subtitle: 'Save a backup file of your VaporTab settings',
+      keywords: 'backup save download',
+      run: () => exportSettings()
+    },
+    {
       id: 'action-tour',
       kind: 'Help',
       title: 'Start guided tour',

@@ -1,0 +1,14 @@
+{
+  "name": "vaportab-tests",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test:chrome": "node --test extension.test.js",
+    "test:firefox": "node run-firefox.js",
+    "lint:firefox": "node lint-firefox.js"
+  },
+  "devDependencies": {
+    "puppeteer": "^26.3.0",
+    "web-ext": "^10.10.0"
+  }
+}
