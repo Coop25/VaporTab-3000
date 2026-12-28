@@ -259,13 +259,16 @@ function findDuplicateTabs(tabs, ownTabId = 0) {
 function resetDuplicateConfirm() {
   clearTimeout(state.duplicateConfirmTimer);
   state.duplicateConfirmTimer = null;
+  state.duplicateConfirmTabs.clear();
 }
 
 function renderDuplicateButton() {
   if (!closeDuplicateTabsBtn) {
     return;
   }
-  const count = findDuplicateTabs(state.tabs).length;
+  const count = state.duplicateConfirmTimer
+    ? state.duplicateConfirmTabs.size
+    : findDuplicateTabs(state.tabs).length;
   closeDuplicateTabsBtn.hidden = count === 0;
   closeDuplicateTabsBtn.textContent = state.duplicateConfirmTimer
     ? `Confirm: close ${count}`
@@ -274,6 +277,7 @@ function renderDuplicateButton() {
 
 async function closeDuplicateTabs() {
   if (!state.duplicateConfirmTimer) {
+    state.duplicateConfirmTabs = new Map(findDuplicateTabs(state.tabs).map((tab) => [tab.id, tab.url]));
     state.duplicateConfirmTimer = setTimeout(() => {
       resetDuplicateConfirm();
       renderDuplicateButton();
@@ -282,9 +286,12 @@ async function closeDuplicateTabs() {
     return;
   }
 
+  // Tabs may have changed since the first click: close only what was offered.
+  const offered = new Map(state.duplicateConfirmTabs);
   resetDuplicateConfirm();
   const [tabs, ownTab] = await Promise.all([fetchBrowserTabs(), getCurrentBrowserTab()]);
-  const duplicates = findDuplicateTabs(tabs, Number(ownTab?.id) || 0);
+  const duplicates = findDuplicateTabs(tabs, Number(ownTab?.id) || 0)
+    .filter((tab) => offered.get(tab.id) === tab.url);
   await Promise.all(duplicates.map((tab) => closeBrowserTab(tab.id)));
   await loadTabs();
   tabsHelperText.textContent = `Closed ${duplicates.length} duplicate tab${duplicates.length === 1 ? '' : 's'}.`;

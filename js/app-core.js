@@ -387,6 +387,7 @@ state.dialogOpener = null;
 state.tabs = [];
 state.tabsReloadTimer = null;
 state.duplicateConfirmTimer = null;
+state.duplicateConfirmTabs = new Map();
 state.tabListenersAttached = false;
 state.collapsedShells = loadCollapsedShells();
 state.bookmarkMatchResolver = null;

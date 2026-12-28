@@ -382,6 +382,21 @@ test('closing duplicates keeps one copy and asks first', options, async () => {
   await run(async () => chrome.tabs.update((await chrome.tabs.getCurrent()).id, { pinned: false }));
 });
 
+test('a duplicate opened after asking is not closed', options, async () => {
+  // Pinned so that this second VaporTab page is not itself closed as a duplicate.
+  await run(async () => chrome.tabs.update((await chrome.tabs.getCurrent()).id, { pinned: true }));
+  const ids = [await createTab('/late'), await createTab('/late')];
+  const page = await app.openPage();
+  await waitFor(() => page.evaluate(() => state.tabs.filter((tab) => tab.url.endsWith('/late')).length === 2), 'tabs not listed');
+  await page.evaluate(() => closeDuplicateTabs());
+  ids.push(await createTab('/late'));
+  await page.evaluate(() => closeDuplicateTabs());
+  const left = (await listTabs()).filter((tab) => ids.includes(tab.id));
+  assert.equal(left.length, 2);
+  assert.ok(left.some((tab) => tab.id === ids[2]), 'closed a tab that was not offered');
+  await run(async () => chrome.tabs.update((await chrome.tabs.getCurrent()).id, { pinned: false }));
+});
+
 test('settings can be exported, imported, and are validated', options, async () => {
   const page = await app.openPage();
   const backup = await page.evaluate(() => {
