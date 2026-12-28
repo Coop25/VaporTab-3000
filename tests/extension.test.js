@@ -284,6 +284,24 @@ test('an up/down check follows a service on a local address', options, async (t)
   await run(() => chrome.storage.local.remove('new-tab-status-sources'));
 });
 
+test('one host can have several checks, and repeats are reported', options, async () => {
+  const page = await app.openPage();
+  const result = await page.evaluate((origin) => {
+    refreshStatuses = async () => {};
+    const add = (path) => {
+      openStatusModal();
+      statusTypeInput.value = 'ping';
+      statusNameInput.value = '';
+      statusUrlInput.value = origin + path;
+      addStatusSourceFromInputs();
+      return [state.statusSources.filter(isPingSource).length, statusModal.hidden];
+    };
+    return [add('/a'), add('/b'), add('/b')];
+  }, site.origin);
+  assert.deepEqual(result, [[1, true], [2, true], [2, false]]);
+  await run(() => chrome.storage.local.remove('new-tab-status-sources'));
+});
+
 test('two open pages do not lose clicks', options, async () => {
   const pages = [await app.openPage(), await app.openPage()];
   for (const [index, page] of pages.entries()) {

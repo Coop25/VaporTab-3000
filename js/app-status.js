@@ -152,7 +152,7 @@ function normalizeStatusSource(nameInput, urlInput, type = 'status') {
       // The port matters here: one machine often hosts several services.
       const pingName = String(nameInput || '').trim() || parsed.host;
       return {
-        id: `ping::${pingName.toLowerCase()}::${parsed.host.toLowerCase()}`,
+        id: `ping::${pingName.toLowerCase()}::${parsed.toString()}`,
         name: pingName,
         url: parsed.toString(),
         type: 'ping'
@@ -897,13 +897,13 @@ function addStatusSourceFromInputs() {
   const duplicateIndex = state.statusSources.findIndex((item) => item.id === source.id);
   let watchSourceChanged = false;
 
-  if (editIndex >= 0) {
-    if (duplicateIndex >= 0 && duplicateIndex !== editIndex) {
-      statusUrlInput.setCustomValidity('That status source already exists.');
-      statusUrlInput.reportValidity();
-      return;
-    }
+  if (duplicateIndex >= 0 && duplicateIndex !== editIndex) {
+    statusUrlInput.setCustomValidity('That status source already exists.');
+    statusUrlInput.reportValidity();
+    return;
+  }
 
+  if (editIndex >= 0) {
     const previousId = state.statusSources[editIndex].id;
     const editedWatchSource = state.watchSourceId === previousId;
     state.statusSources[editIndex] = source;
@@ -920,7 +920,7 @@ function addStatusSourceFromInputs() {
       state.githubIncidentIsRefreshing = false;
     }
     saveStatusSources();
-  } else if (duplicateIndex < 0) {
+  } else {
     state.statusSources.push(source);
     saveStatusSources();
     if (!getWatchSource()) {
