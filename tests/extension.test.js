@@ -510,6 +510,19 @@ test('settings can be exported, imported, and are validated', options, async () 
   await waitFor(() => page.evaluate(() => settingsMessage.textContent === 'quota'), 'failed import was not reported');
   assert.deepEqual(await readAll(), beforeFailure);
   await page.evaluate(() => { extensionStorageSet = window.realSet; });
+
+  const fallback = await page.evaluate(async (text) => {
+    const area = persistentStorageArea;
+    localStorage.setItem(STORAGE_KEYS.tag, 'Work');
+    persistentStorageArea = null;
+    await importSettings(new File([text], 'backup.json'));
+    persistentStorageArea = area;
+    const result = [localStorage.getItem(STORAGE_KEYS.tag), settingsMessage.textContent];
+    localStorage.removeItem(STORAGE_KEYS.tag);
+    return result;
+  }, backup);
+  assert.equal(fallback[0], 'Work');
+  assert.match(fallback[1], /nothing was imported/);
   await importText(backup + ' '.repeat(6000000));
   await app.waitForReload(page);
   assert.ok(await page.evaluate(() => state.statusSources.length) > 0);

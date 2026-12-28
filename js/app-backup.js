@@ -108,6 +108,11 @@ function exportSettings() {
 
 async function importSettings(file) {
   try {
+    // The fallback storage cannot save everything at once, and what it holds is
+    // ignored as soon as extension storage works again.
+    if (!persistentStorageArea) {
+      throw new Error('Extension storage is unavailable, so nothing was imported. Reload the page and try again.');
+    }
     if (file.size > BACKUP_MAX_BYTES) {
       throw new Error('That file is too large to be a VaporTab backup.');
     }
@@ -120,13 +125,7 @@ async function importSettings(file) {
     // A setting missing from the backup was at its default when it was made, and
     // an empty value reads as the default. One write means all or nothing.
     const values = Object.fromEntries(BACKUP_SETTINGS.map((name) => [STORAGE_KEYS[name], settings[name] ?? '']));
-    if (persistentStorageArea) {
-      await extensionStorageSet(persistentStorageArea, values);
-    } else {
-      for (const [key, value] of Object.entries(values)) {
-        localStorage.setItem(key, value);
-      }
-    }
+    await extensionStorageSet(persistentStorageArea, values);
     location.reload();
   } catch (error) {
     settingsMessage.textContent = String(error?.message || 'The backup could not be imported.');
