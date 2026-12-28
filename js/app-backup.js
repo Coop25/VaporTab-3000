@@ -1,6 +1,7 @@
 // Settings export and import as a JSON file
 const BACKUP_FORMAT = 1;
-const BACKUP_MAX_BYTES = 5000000;
+// Well above the browser's storage limit, so an export always fits.
+const BACKUP_MAX_BYTES = 50000000;
 // Tab activity describes tabs open right now, so it means nothing elsewhere.
 const BACKUP_SETTINGS = Object.keys(STORAGE_KEYS).filter((name) => name !== 'tabActivity');
 const BACKUP_JSON_SHAPES = {
