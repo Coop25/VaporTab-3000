@@ -199,6 +199,26 @@ test('stacks: message stays, equal names both show, renaming keeps clicks', opti
   }), 7);
 });
 
+test('stacks with equal names keep their own keys when folders move', options, async () => {
+  assert.deepEqual(await run(() => {
+    const savedOrder = state.bookmarkOrder;
+    const older = { type: 'stack', metricKey: 'stack::x::twin', folderId: '1', dateAdded: 1 };
+    const newer = { ...older, folderId: '2', dateAdded: 2 };
+    const keys = (items) => dedupeBookmarks(items).map((item) => `${item.folderId}=${item.metricKey}`).sort();
+    state.bookmarkOrder = ['stack::x::twin'];
+    const results = [keys([older, newer]), keys([newer, older])];
+    state.bookmarkOrder = ['stack::x::twin', 'stack::x::twin::2'];
+    results.push(keys([newer, older]), keys([newer]));
+    state.bookmarkOrder = savedOrder;
+    return results;
+  }), [
+    ['1=stack::x::twin', '2=stack::x::twin::2'],
+    ['1=stack::x::twin', '2=stack::x::twin::2'],
+    ['1=stack::x::twin', '2=stack::x::twin::2'],
+    ['2=stack::x::twin::2']
+  ]);
+});
+
 test('icon lookups never expose private addresses', options, async () => {
   const lookups = await run(() => ['http://localhost:8/x', 'http://192.168.1.4/', 'about:config', 'file:///C:/a', 'https://ex.com/p?token=1']
     .map((url) => getFaviconUrls(url).filter((item) => item.includes('gstatic')).map(decodeURIComponent).join('')));

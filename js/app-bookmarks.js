@@ -19,6 +19,7 @@ function flattenBookmarkTree(nodes, folderTrail = []) {
         out.push({
           type: 'stack',
           folderId: node.id || '',
+          dateAdded: Number(node.dateAdded) || 0,
           parentId: node.parentId || '',
           name: cleanName,
           url: launchItems[launchItems.length - 1].url,
@@ -188,19 +189,33 @@ function setupBookmarkListeners() {
   }
 }
 
+// Stacks can share a name and folder. The oldest uses the plain key and the
+// others add their folder id. A stack that was given a longer key keeps it, so
+// reordering or removing folders never swaps clicks and positions.
 function dedupeBookmarks(items) {
-  const map = new Map();
+  const savedKeys = new Set(state.bookmarkOrder);
+  const getUniqueKey = (stack) => `${stack.metricKey}::${stack.folderId}`;
+  const plainKeyOwners = new Map();
   for (const item of items) {
-    const key = item.metricKey || item.url;
-    if (!key) {
+    if (item.type !== 'stack' || savedKeys.has(getUniqueKey(item))) {
       continue;
     }
-    if (!map.has(key)) {
-      map.set(key, item);
-    } else if (item.type === 'stack') {
-      // Two stacks can share a name and folder, so tell the later ones apart by id.
-      const uniqueKey = `${key}::${item.folderId}`;
+    const owner = plainKeyOwners.get(item.metricKey);
+    if (!owner || item.dateAdded < owner.dateAdded) {
+      plainKeyOwners.set(item.metricKey, item);
+    }
+  }
+
+  const map = new Map();
+  for (const item of items) {
+    if (item.type === 'stack' && plainKeyOwners.get(item.metricKey) !== item) {
+      const uniqueKey = getUniqueKey(item);
       map.set(uniqueKey, { ...item, metricKey: uniqueKey });
+      continue;
+    }
+    const key = item.metricKey || item.url;
+    if (key && !map.has(key)) {
+      map.set(key, item);
     }
   }
   return Array.from(map.values());
