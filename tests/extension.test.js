@@ -343,7 +343,20 @@ test('a Watch change in another page interrupts a slow check', options, async ()
   await run((id) => chrome.storage.local.set({ 'new-tab-watch-source': id }), target.id);
   await waitFor(() => page.evaluate((url) => window.requested.some((item) => item.startsWith(url)), target.incidents),
     'the new Watch source was not requested');
-  await run(() => chrome.storage.local.remove('new-tab-watch-source'));
+
+  const movedUrl = await page.evaluate(() => {
+    window.requested = [];
+    const moved = new URL(getWatchSource().url);
+    moved.port = '9000';
+    return moved.toString();
+  });
+  await run((id, url) => {
+    const sources = readStatusSources().map((source) => (source.id === id ? { ...source, url } : source));
+    return chrome.storage.local.set({ 'new-tab-status-sources': JSON.stringify(sources) });
+  }, target.id, movedUrl);
+  await waitFor(() => page.evaluate(() => window.requested.some((item) => item.includes(':9000/api/v2/incidents.json'))),
+    'the new address was not requested');
+  await run(() => chrome.storage.local.remove(['new-tab-watch-source', 'new-tab-status-sources']));
 });
 
 test('two open pages do not lose clicks', options, async () => {

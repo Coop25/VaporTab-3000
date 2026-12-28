@@ -351,9 +351,11 @@ function applyExternalStorageChanges(changedKeys) {
 
   if (changedKeys.has(STORAGE_KEYS.statusSources) || changedKeys.has(STORAGE_KEYS.watchSource)) {
     const previousWatchId = state.watchSourceId;
+    const previousWatchUrl = getWatchSource()?.url;
     state.statusSources = readStatusSources();
     state.watchSourceId = readPersistentStorage(STORAGE_KEYS.watchSource) || '';
-    if (state.watchSourceId !== previousWatchId) {
+    // The id leaves out the port and path, so compare the address as well.
+    if (state.watchSourceId !== previousWatchId || getWatchSource()?.url !== previousWatchUrl) {
       // Drop any request still running for the previous source.
       state.githubIncident = null;
       state.githubIncidentRefreshToken += 1;
