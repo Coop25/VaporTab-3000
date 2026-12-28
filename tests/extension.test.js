@@ -232,10 +232,10 @@ test('stacks with equal names keep their own keys when folders move', options, a
 });
 
 test('icon lookups never expose private addresses', options, async () => {
-  const lookups = await run(() => ['http://localhost:8/x', 'http://192.168.1.4/', 'about:config', 'file:///C:/a', 'https://ex.com/p?token=1']
+  const lookups = await run(() => ['http://localhost:8/x', 'http://192.168.1.4/', 'about:config', 'file:///C:/a', 'http://payroll.office.localdomain/', 'https://ex.com/p?token=1']
     .map((url) => getFaviconUrls(url).filter((item) => item.includes('gstatic')).map(decodeURIComponent).join('')));
-  assert.deepEqual(lookups.slice(0, 4), ['', '', '', '']);
-  assert.match(lookups[4], /url=https:\/\/ex\.com&/);
+  assert.deepEqual(lookups.slice(0, 5), ['', '', '', '', '']);
+  assert.match(lookups[5], /url=https:\/\/ex\.com&/);
 });
 
 test('dialogs and the palette handle the keyboard correctly', options, async () => {

@@ -754,7 +754,7 @@ function getPublicSiteOrigin(url) {
     const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
     const isIpAddress = host.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
     const isLocalName = !host.includes('.') ||
-      /\.(local|localhost|internal|intranet|lan|home|corp|private|test|home\.arpa)$/.test(host);
+      /\.(local|localhost|localdomain|localnet|internal|intranet|lan|home|corp|private|domain|workgroup|test|example|invalid|onion|alt|home\.arpa)$/.test(host);
     if (!/^https?:$/.test(parsed.protocol) || isIpAddress || isLocalName) {
       return '';
     }

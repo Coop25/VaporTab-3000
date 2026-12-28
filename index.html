@@ -336,7 +336,8 @@
           When a browser-cached icon is unavailable, the extension may send the
           address of a bookmarked public site (such as https://example.com, never the full page
           URL) to Google's favicon service to retrieve an icon. Open tabs, local network
-          addresses, and browser pages are never sent.
+          addresses, and browser pages are never sent. A private site whose name looks like a
+          public one cannot be told apart, so its address may be sent.
         </li>
         <li>
           <strong>User-requested navigation</strong>
