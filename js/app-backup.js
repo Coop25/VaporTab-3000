@@ -30,7 +30,12 @@ function parseSettingsBackup(text) {
   } catch {
     throw new Error('That file is not a VaporTab backup.');
   }
-  if (backup?.app !== 'VaporTab-3000' || !backup.settings || typeof backup.settings !== 'object') {
+  if (
+    backup?.app !== 'VaporTab-3000' ||
+    !backup.settings ||
+    typeof backup.settings !== 'object' ||
+    Array.isArray(backup.settings)
+  ) {
     throw new Error('That file is not a VaporTab backup.');
   }
   if (backup.format !== BACKUP_FORMAT) {
@@ -39,9 +44,13 @@ function parseSettingsBackup(text) {
 
   const settings = {};
   for (const name of BACKUP_SETTINGS) {
+    // Only a setting that is really absent may be put back to its default.
+    if (!Object.hasOwn(backup.settings, name)) {
+      continue;
+    }
     const value = backup.settings[name];
     if (typeof value !== 'string') {
-      continue;
+      throw new Error('That backup is damaged. Nothing was changed.');
     }
     if (BACKUP_JSON_SHAPES[name]) {
       let parsed = null;

@@ -445,11 +445,16 @@ test('settings can be exported, imported, and are validated', options, async () 
   damaged.settings.clicks = '[1';
   const badCount = JSON.parse(backup);
   badCount.settings.clicks = '{"https://kept.example/":{"toString":0}}';
-  for (const bad of ['not json', '{"app":"Other"}', JSON.stringify(damaged), JSON.stringify(badCount)]) {
+  const wrongType = JSON.parse(backup);
+  wrongType.settings.clicks = { 'https://kept.example/': 4 };
+  const noSettings = { ...JSON.parse(backup), settings: [] };
+  const readAll = () => run(() => chrome.storage.local.get(BACKUP_SETTINGS.map((name) => STORAGE_KEYS[name])));
+  const untouched = await readAll();
+  for (const bad of ['not json', '{"app":"Other"}', ...[damaged, badCount, wrongType, noSettings].map((item) => JSON.stringify(item))]) {
     await page.evaluate(() => { settingsMessage.textContent = ''; });
     await importText(bad);
     await waitFor(() => page.evaluate(() => settingsMessage.textContent), 'no error message');
-    assert.equal(await page.evaluate(() => state.theme), 'dark');
+    assert.deepEqual(await readAll(), untouched);
   }
 
   // Not in the backup, so the import has to put it back to its default.
